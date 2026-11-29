@@ -4,12 +4,12 @@ interface
 
 uses
   System.Classes, System.SysUtils, System.Net.Mime, OpenAI.API.Params,
-  OpenAI.API, OpenAI.Types;
+  OpenAI.API, OpenAI.Types, OpenAI.JSON;
 
 {$SCOPEDENUMS ON}
 
 type
-  TFileCreatePurpose = (FineTune, Answers, Search, Classifications);
+  TFileCreatePurpose = (FineTune, Answers, Search, Classifications, Assistants, Batch, Vision, UserData, Evals);
 
   TFileCreatePurposeHelper = record helper for TFileCreatePurpose
     function ToString: string;
@@ -20,12 +20,12 @@ type
     /// Name of the JSON Lines file to be uploaded.
     /// If the purpose is set to "fine-tune", the file will be used for fine-tuning.
     /// </summary>
-    function &File(const FileName: TFileName): TFileUploadParams; overload;
+    function  &File(const FileName: TFileName): TFileUploadParams; overload;
     /// <summary>
     /// Name of the JSON Lines file to be uploaded.
     /// If the purpose is set to "fine-tune", the file will be used for fine-tuning.
     /// </summary>
-    function &File(const Stream: TStream; const FileName: TFileName): TFileUploadParams; overload;
+    function  &File(const Stream: TStream; const FileName: TFileName): TFileUploadParams; overload;
     /// <summary>
     /// The intended purpose of the uploaded documents.
     /// Use "fine-tune" for fine-tuning. This allows us to validate the format of the uploaded file.
@@ -37,6 +37,7 @@ type
     /// Use "fine-tune" for Fine-tuning. This allows us to validate the format of the uploaded file.
     /// </summary>
     function Purpose(const Value: TFileCreatePurpose): TFileUploadParams; overload;
+    function ExpiresAfter(const Seconds: Int64; const Anchor: string = 'created_at'): TFileUploadParams;
     constructor Create; reintroduce;
   end;
 
@@ -53,6 +54,7 @@ type
     FPurpose: string;
     FStatus: string;
     FStatus_details: string;
+    FExpires_at: Int64;
   public
     /// <summary>
     /// The file identifier, which can be referenced in the API endpoints.
@@ -89,14 +91,25 @@ type
     /// this will include a message describing the error.
     /// </summary>
     property StatusDetails: string read FStatus_details write FStatus_details;
+    property ExpiresAt: Int64 read FExpires_at write FExpires_at;
+  end;
+
+  TFileListParams = class(TListParams)
+    function Purpose(const Value: string): TFileListParams;
   end;
 
   TFiles = class
   private
     FData: TArray<TFile>;
     FObject: string;
+    FHas_more: Boolean;
+    FFirst_id: string;
+    FLast_id: string;
   public
     property Data: TArray<TFile> read FData write FData;
+    property HasMore: Boolean read FHas_more write FHas_more;
+    property FirstId: string read FFirst_id write FFirst_id;
+    property LastId: string read FLast_id write FLast_id;
     property &Object: string read FObject write FObject;
     destructor Destroy; override;
   end;
@@ -106,7 +119,7 @@ type
     /// <summary>
     /// Returns a list of files that belong to the user's organization.
     /// </summary>
-    function List: TFiles;
+    function List(ParamProc: TProc<TFileListParams> = nil): TFiles;
     /// <summary>
     /// Upload a file that contains document(s) to be used across various endpoints/features.
     /// Currently, the size of all the files uploaded by one organization can be up to 1 GB.
@@ -129,6 +142,19 @@ type
 
 implementation
 
+function TFileListParams.Purpose(const Value: string): TFileListParams;
+begin
+  Result := TFileListParams(Add('purpose', Value));
+end;
+
+function TFileUploadParams.ExpiresAfter(const Seconds: Int64; const Anchor: string): TFileUploadParams;
+begin
+  AddField('expires_after[anchor]', Anchor);
+  AddField('expires_after[seconds]', Seconds.ToString);
+  Result := Self;
+end;
+
+
 { TFilesRoute }
 
 function TFilesRoute.Upload(ParamProc: TProc<TFileUploadParams>): TFile;
@@ -138,22 +164,22 @@ end;
 
 function TFilesRoute.Delete(const FileId: string): TDeletionStatus;
 begin
-  Result := API.Delete<TDeletionStatus>('files/' + FileId);
+  Result := API.Delete<TDeletionStatus>('files/' + TOpenAIAPI.EncodePath(FileId));
 end;
 
 procedure TFilesRoute.Download(const FileId: string; Stream: TStream);
 begin
-  API.GetFile('files/' + FileId + '/content', Stream);
+  API.GetFile('files/' + TOpenAIAPI.EncodePath(FileId) + '/content', Stream);
 end;
 
-function TFilesRoute.List: TFiles;
+function TFilesRoute.List(ParamProc: TProc<TFileListParams>): TFiles;
 begin
-  Result := API.Get<TFiles>('files');
+  Result := API.Get<TFiles, TFileListParams>('files', ParamProc);
 end;
 
 function TFilesRoute.Retrieve(const FileId: string): TFile;
 begin
-  Result := API.Get<TFile>('files/' + FileId);
+  Result := API.Get<TFile>('files/' + TOpenAIAPI.EncodePath(FileId));
 end;
 
 { TFiles }
@@ -215,6 +241,16 @@ begin
       Result := 'search';
     TFileCreatePurpose.Classifications:
       Result := 'classifications';
+    TFileCreatePurpose.Assistants:
+      Result := 'assistants';
+    TFileCreatePurpose.Batch:
+      Result := 'batch';
+    TFileCreatePurpose.Vision:
+      Result := 'vision';
+    TFileCreatePurpose.UserData:
+      Result := 'user_data';
+    TFileCreatePurpose.Evals:
+      Result := 'evals';
   end;
 end;
 

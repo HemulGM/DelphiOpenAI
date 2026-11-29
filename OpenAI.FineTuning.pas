@@ -4,7 +4,7 @@ interface
 
 uses
   System.Generics.Collections, Rest.Json, System.Json, System.JSON.Types,
-  OpenAI.API, System.SysUtils, OpenAI.API.Params;
+  OpenAI.API, System.SysUtils, OpenAI.API.Params, OpenAI.JSON;
 
 type
   THyperparameters = class
@@ -431,7 +431,9 @@ type
     /// <summary>
     /// A list of integrations to enable for your fine-tuning job.
     /// </summary>
-    function Integrations(const Value: TFineTuningIntegrationParams): TFineTuningCreateParams;
+    function Integrations(const Value: TFineTuningIntegrationParams): TFineTuningCreateParams; overload;
+    function Integrations(const Value: TArray<TFineTuningIntegrationParams>): TFineTuningCreateParams; overload;
+    function Method(const Value: TJSONParam): TFineTuningCreateParams;
     /// <summary>
     /// The seed controls the reproducibility of the job. Passing in the same seed and job parameters should produce
     /// the same results, but may differ in rare cases. If a seed is not specified, one will be generated for you.
@@ -469,6 +471,8 @@ type
     /// Immediately cancel a fine-tune job.
     /// </summary>
     function Cancel(const FineTuningJobId: string): TFineTuningJob;
+    function Pause(const FineTuningJobId: string): TFineTuningJob;
+    function Resume(const FineTuningJobId: string): TFineTuningJob;
     /// <summary>
     /// Get status updates for a fine-tuning job.
     /// </summary>
@@ -494,6 +498,26 @@ begin
   inherited;
 end;
 
+function TFineTuningCreateParams.Method(const Value: TJSONParam): TFineTuningCreateParams;
+begin
+  Result := TFineTuningCreateParams(Add('method', Value));
+end;
+
+function TFineTuningCreateParams.Integrations(const Value: TArray<TFineTuningIntegrationParams>): TFineTuningCreateParams;
+begin
+  Result := TFineTuningCreateParams(Add('integrations', TArray<TJSONParam>(Value)));
+end;
+
+function TFineTuningRoute.Pause(const FineTuningJobId: string): TFineTuningJob;
+begin
+  Result := API.Post<TFineTuningJob>('fine_tuning/jobs/' + TOpenAIAPI.EncodePath(FineTuningJobId) + '/pause');
+end;
+
+function TFineTuningRoute.Resume(const FineTuningJobId: string): TFineTuningJob;
+begin
+  Result := API.Post<TFineTuningJob>('fine_tuning/jobs/' + TOpenAIAPI.EncodePath(FineTuningJobId) + '/resume');
+end;
+
 { TFineTuningCreateParams }
 
 function TFineTuningCreateParams.Hyperparameters(const Value: TFineTuningHyperParams): TFineTuningCreateParams;
@@ -503,7 +527,7 @@ end;
 
 function TFineTuningCreateParams.Integrations(const Value: TFineTuningIntegrationParams): TFineTuningCreateParams;
 begin
-  Result := TFineTuningCreateParams(Add('integrations', Value));
+  Result := TFineTuningCreateParams(Add('integrations', [Value.JSON.Clone as TJSONValue]));
 end;
 
 function TFineTuningCreateParams.Metadata(const Value: TJSONValue): TFineTuningCreateParams;
@@ -540,7 +564,7 @@ end;
 
 function TFineTuningRoute.Cancel(const FineTuningJobId: string): TFineTuningJob;
 begin
-  Result := API.Post<TFineTuningJob>('fine_tuning/jobs/' + FineTuningJobId + '/cancel');
+  Result := API.Post<TFineTuningJob>('fine_tuning/jobs/' + TOpenAIAPI.EncodePath(FineTuningJobId) + '/cancel');
 end;
 
 function TFineTuningRoute.Create(ParamProc: TProc<TFineTuningCreateParams>): TFineTuningJob;
@@ -555,17 +579,17 @@ end;
 
 function TFineTuningRoute.ListCheckpoints(const FineTuningJobId: string; ParamProc: TProc<TFineTuningListParams>): TFTCheckPoints;
 begin
-  Result := API.Get<TFTCheckPoints, TFineTuningListParams>('fine_tuning/jobs/' + FineTuningJobId + '/checkpoints', ParamProc);
+  Result := API.Get<TFTCheckPoints, TFineTuningListParams>('fine_tuning/jobs/' + TOpenAIAPI.EncodePath(FineTuningJobId) + '/checkpoints', ParamProc);
 end;
 
 function TFineTuningRoute.ListEvents(const FineTuningJobId: string; ParamProc: TProc<TFineTuningListParams>): TFineTuningJobEvents;
 begin
-  Result := API.Get<TFineTuningJobEvents, TFineTuningListParams>('fine_tuning/jobs/' + FineTuningJobId + '/events', ParamProc);
+  Result := API.Get<TFineTuningJobEvents, TFineTuningListParams>('fine_tuning/jobs/' + TOpenAIAPI.EncodePath(FineTuningJobId) + '/events', ParamProc);
 end;
 
 function TFineTuningRoute.Retrieve(const FineTuningJobId: string): TFineTuningJob;
 begin
-  Result := API.Get<TFineTuningJob>('fine_tuning/jobs/' + FineTuningJobId);
+  Result := API.Get<TFineTuningJob>('fine_tuning/jobs/' + TOpenAIAPI.EncodePath(FineTuningJobId));
 end;
 
 { TFineTuningJobs }

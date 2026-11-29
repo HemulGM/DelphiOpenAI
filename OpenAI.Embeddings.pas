@@ -3,7 +3,8 @@
 interface
 
 uses
-  System.SysUtils, OpenAI.API.Params, OpenAI.API;
+  System.Generics.Collections, System.SysUtils, System.JSON, System.NetEncoding,
+  OpenAI.JSON, OpenAI.API.Params, OpenAI.API;
 
 type
   TEncodingFormat = (Float, Base64);
@@ -79,6 +80,7 @@ type
     FIndex: Int64;
     FObject: string;
     FEmbedding: TArray<Extended>;
+    FEmbeddingBase64: string;
   public
     /// <summary>
     /// The index of the embedding in the list of embeddings.
@@ -94,9 +96,10 @@ type
     /// </summary>
     /// <seealso>https://platform.openai.com/docs/guides/embeddings</seealso>
     property Embedding: TArray<Extended> read FEmbedding write FEmbedding;
+    property EmbeddingBase64: string read FEmbeddingBase64;
   end;
 
-  TEmbeddings = class
+  TEmbeddings = class(TJSONResource)
   private
     FData: TArray<TEmbeddingData>;
     FObject: string;
@@ -107,6 +110,7 @@ type
     property Data: TArray<TEmbeddingData> read FData write FData;
     property Usage: TEmbeddingUsage read FUsage write FUsage;
     property Model: string read FModel write FModel;
+    procedure LoadJSON(const Text: string); override;
     destructor Destroy; override;
   end;
 
@@ -128,6 +132,60 @@ begin
 end;
 
 { TEmbeddings }
+
+procedure TEmbeddings.LoadJSON(const Text: string);
+var
+  Data, Vector, Entry: TJSONValue;
+  I, J: Integer;
+  Bytes: TBytes;
+  Number: Single;
+begin
+  for var Old in FData do
+    Old.Free;
+  FData := nil;
+  FreeAndNil(FUsage);
+  inherited;
+  FObject := StringValue('object');
+  FModel := StringValue('model');
+  FUsage := TEmbeddingUsage.Create;
+  FUsage.PromptTokens := IntegerValue('usage.prompt_tokens');
+  FUsage.TotalTokens := IntegerValue('usage.total_tokens');
+  Data := Value('data');
+  if not (Data is TJSONArray) then
+    raise EConvertError.Create('Missing embedding data');
+  SetLength(FData, TJSONArray(Data).Count);
+  for I := 0 to High(FData) do
+  begin
+    Entry := TJSONArray(Data).Items[I];
+    if not (Entry is TJSONObject) then
+      raise EConvertError.Create('Invalid embedding item');
+    FData[I] := TEmbeddingData.Create;
+    FData[I].Index := TJSONObject(Entry).GetValue<Int64>('index', 0);
+    FData[I].&Object := TJSONObject(Entry).GetValue<string>('object', 'embedding');
+    Vector := Entry.FindValue('embedding');
+    if Vector is TJSONString then
+    begin
+      FData[I].FEmbeddingBase64 := Vector.Value;
+      Bytes := TNetEncoding.Base64.DecodeStringToBytes(Vector.Value);
+      if Length(Bytes) mod SizeOf(Single) <> 0 then
+        raise EConvertError.Create('Invalid base64 embedding length');
+      SetLength(FData[I].FEmbedding, Length(Bytes) div SizeOf(Single));
+      for J := 0 to High(FData[I].FEmbedding) do
+      begin
+        Move(Bytes[J * SizeOf(Single)], Number, SizeOf(Number));
+        FData[I].FEmbedding[J] := Number;
+      end;
+    end
+    else if Vector is TJSONArray then
+    begin
+      SetLength(FData[I].FEmbedding, TJSONArray(Vector).Count);
+      for J := 0 to High(FData[I].FEmbedding) do
+        FData[I].FEmbedding[J] := TJSONNumber(TJSONArray(Vector).Items[J]).AsDouble;
+    end
+    else
+      raise EConvertError.Create('Invalid embedding vector');
+  end;
+end;
 
 destructor TEmbeddings.Destroy;
 var

@@ -7,7 +7,10 @@ uses
   OpenAI.Images, OpenAI.Models, OpenAI.Embeddings, OpenAI.API,
   OpenAI.Moderations, OpenAI.Engines, OpenAI.Files, OpenAI.FineTunes,
   OpenAI.Chat, OpenAI.Audio, OpenAI.FineTuning, System.Net.URLClient,
-  OpenAI.Assistants;
+  OpenAI.Assistants, OpenAI.Agents, OpenAI.Live, OpenAI.Responses,
+  OpenAI.Conversations, OpenAI.Batches, OpenAI.VectorStores, OpenAI.Uploads,
+  OpenAI.Containers, OpenAI.Skills, OpenAI.Administration, OpenAI.Webhooks,
+  OpenAI.Realtime;
 
 type
   THeaderItem = System.Net.URLClient.TNameValuePair;
@@ -29,7 +32,7 @@ type
   TChatMessageFunction = OpenAI.Chat.TChatMessageFunction;
 
   IOpenAI = interface
-    ['{F4CF7FB9-9B73-48FB-A3FE-1E98CCEFCAF0}']
+    ['{04E774E7-84D4-453B-B323-AA803CB46D0D}']
     procedure SetToken(const Value: string);
     function GetToken: string;
     function GetBaseUrl: string;
@@ -50,6 +53,20 @@ type
     function GetChatRoute: TChatRoute;
     function GetAudioRoute: TAudioRoute;
     function GetAssistantsRoute: TAssistantsRoute;
+    function GetResponsesRoute: TResponsesRoute;
+    function GetConversationsRoute: TConversationsRoute;
+    function GetBatchesRoute: TBatchesRoute;
+    function GetVectorStoresRoute: TVectorStoresRoute;
+    function GetUploadsRoute: TUploadsRoute;
+    function GetContainersRoute: TContainersRoute;
+    function GetSkillsRoute: TSkillsRoute;
+    function GetAdministrationRoute: TAdministrationRoute;
+    function GetWebhooksRoute: TWebhooksRoute;
+    function GetRealtimeRoute: TRealtimeRoute;
+    function GetAgentsRoute: TAgentsRoute;
+    function GetLiveRoute: TLiveRoute;
+    function GetProject: string;
+    procedure SetProject(const Value: string);
     /// <summary>
     /// Direct access to queries
     /// </summary>
@@ -72,6 +89,7 @@ type
     /// subscription quota.
     /// </summary>
     property Organization: string read GetOrganization write SetOrganization;
+    property Project: string read GetProject write SetProject;
     /// <summary>
     /// Given a prompt, the model will return one or more predicted completions,
     /// and can also return the probabilities of alternative tokens at each position.
@@ -131,6 +149,18 @@ type
     /// Build assistants that can call models and use tools to perform tasks.
     /// </summary>
     property Assistants: TAssistantsRoute read GetAssistantsRoute;
+    property Responses: TResponsesRoute read GetResponsesRoute;
+    property Conversations: TConversationsRoute read GetConversationsRoute;
+    property Batches: TBatchesRoute read GetBatchesRoute;
+    property VectorStores: TVectorStoresRoute read GetVectorStoresRoute;
+    property Uploads: TUploadsRoute read GetUploadsRoute;
+    property Containers: TContainersRoute read GetContainersRoute;
+    property Skills: TSkillsRoute read GetSkillsRoute;
+    property Administration: TAdministrationRoute read GetAdministrationRoute;
+    property Webhooks: TWebhooksRoute read GetWebhooksRoute;
+    property Realtime: TRealtimeRoute read GetRealtimeRoute;
+    property Agents: TAgentsRoute read GetAgentsRoute;
+    property Live: TLiveRoute read GetLiveRoute;
   end;
 
   TOpenAI = class(TInterfacedObject, IOpenAI)
@@ -150,6 +180,18 @@ type
     FChatRoute: TChatRoute;
     FAudioRoute: TAudioRoute;
     FAssistantsRoute: TAssistantsRoute;
+    FResponsesRoute: TResponsesRoute;
+    FConversationsRoute: TConversationsRoute;
+    FBatchesRoute: TBatchesRoute;
+    FVectorStoresRoute: TVectorStoresRoute;
+    FUploadsRoute: TUploadsRoute;
+    FContainersRoute: TContainersRoute;
+    FSkillsRoute: TSkillsRoute;
+    FAdministrationRoute: TAdministrationRoute;
+    FWebhooksRoute: TWebhooksRoute;
+    FRealtimeRoute: TRealtimeRoute;
+    FAgentsRoute: TAgentsRoute;
+    FLiveRoute: TLiveRoute;
     FPrepare: IAPIPrepare;
     procedure SetToken(const Value: string);
     function GetToken: string;
@@ -170,6 +212,20 @@ type
     function GetChatRoute: TChatRoute;
     function GetAudioRoute: TAudioRoute;
     function GetAssistantsRoute: TAssistantsRoute;
+    function GetResponsesRoute: TResponsesRoute;
+    function GetConversationsRoute: TConversationsRoute;
+    function GetBatchesRoute: TBatchesRoute;
+    function GetVectorStoresRoute: TVectorStoresRoute;
+    function GetUploadsRoute: TUploadsRoute;
+    function GetContainersRoute: TContainersRoute;
+    function GetSkillsRoute: TSkillsRoute;
+    function GetAdministrationRoute: TAdministrationRoute;
+    function GetWebhooksRoute: TWebhooksRoute;
+    function GetRealtimeRoute: TRealtimeRoute;
+    function GetAgentsRoute: TAgentsRoute;
+    function GetLiveRoute: TLiveRoute;
+    function GetProject: string;
+    procedure SetProject(const Value: string);
     function GetAzureAPIVersion: string;
     function GetAzureDeployment: string;
     function GetIsAzure: Boolean;
@@ -209,6 +265,7 @@ type
     /// subscription quota.
     /// </summary>
     property Organization: string read GetOrganization write SetOrganization;
+    property Project: string read GetProject write SetProject;
 
     property IsAzure: Boolean read GetIsAzure write SetIsAzure;
     property DisableBearerPrefix: Boolean read GetDisableBearerPrefix write SetDisableBearerPrefix;
@@ -279,6 +336,18 @@ type
     /// Build assistants that can call models and use tools to perform tasks.
     /// </summary>
     property Assistants: TAssistantsRoute read GetAssistantsRoute;
+    property Responses: TResponsesRoute read GetResponsesRoute;
+    property Conversations: TConversationsRoute read GetConversationsRoute;
+    property Batches: TBatchesRoute read GetBatchesRoute;
+    property VectorStores: TVectorStoresRoute read GetVectorStoresRoute;
+    property Uploads: TUploadsRoute read GetUploadsRoute;
+    property Containers: TContainersRoute read GetContainersRoute;
+    property Skills: TSkillsRoute read GetSkillsRoute;
+    property Administration: TAdministrationRoute read GetAdministrationRoute;
+    property Webhooks: TWebhooksRoute read GetWebhooksRoute;
+    property Realtime: TRealtimeRoute read GetRealtimeRoute;
+    property Agents: TAgentsRoute read GetAgentsRoute;
+    property Live: TLiveRoute read GetLiveRoute;
   end;
 
   [ComponentPlatformsAttribute(pidAllPlatforms)]
@@ -326,7 +395,7 @@ type
         property OnChange: TNotifyEvent read FOnChange write SetOnChange;
       end;
   private
-    FOpenAI: TOpenAI;
+    FOpenAI: IOpenAI;
     FProxy: THTTPProxy;
     FCustomHeaders: THTTPHeaders;
     procedure FOnChangeHeaders(Sender: TObject);
@@ -349,6 +418,20 @@ type
     function GetChatRoute: TChatRoute;
     function GetAudioRoute: TAudioRoute;
     function GetAssistantsRoute: TAssistantsRoute;
+    function GetResponsesRoute: TResponsesRoute;
+    function GetConversationsRoute: TConversationsRoute;
+    function GetBatchesRoute: TBatchesRoute;
+    function GetVectorStoresRoute: TVectorStoresRoute;
+    function GetUploadsRoute: TUploadsRoute;
+    function GetContainersRoute: TContainersRoute;
+    function GetSkillsRoute: TSkillsRoute;
+    function GetAdministrationRoute: TAdministrationRoute;
+    function GetWebhooksRoute: TWebhooksRoute;
+    function GetRealtimeRoute: TRealtimeRoute;
+    function GetAgentsRoute: TAgentsRoute;
+    function GetLiveRoute: TLiveRoute;
+    function GetProject: string;
+    procedure SetProject(const Value: string);
     function GetFineTuningRoute: TFineTuningRoute;
     function GetConnectionTimeout: Integer;
     function GetResponseTimeout: Integer;
@@ -372,6 +455,8 @@ type
     /// Direct access to queries
     /// </summary>
     property API: TOpenAIAPI read GetAPI;
+    /// Pins the API and its routes while a background request is running.
+    property ClientInstance: IOpenAI read FOpenAI;
   public
     /// <summary>
     /// Given a prompt, the model will return one or more predicted completions,
@@ -432,6 +517,18 @@ type
     /// Build assistants that can call models and use tools to perform tasks.
     /// </summary>
     property Assistants: TAssistantsRoute read GetAssistantsRoute;
+    property Responses: TResponsesRoute read GetResponsesRoute;
+    property Conversations: TConversationsRoute read GetConversationsRoute;
+    property Batches: TBatchesRoute read GetBatchesRoute;
+    property VectorStores: TVectorStoresRoute read GetVectorStoresRoute;
+    property Uploads: TUploadsRoute read GetUploadsRoute;
+    property Containers: TContainersRoute read GetContainersRoute;
+    property Skills: TSkillsRoute read GetSkillsRoute;
+    property Administration: TAdministrationRoute read GetAdministrationRoute;
+    property Webhooks: TWebhooksRoute read GetWebhooksRoute;
+    property Realtime: TRealtimeRoute read GetRealtimeRoute;
+    property Agents: TAgentsRoute read GetAgentsRoute;
+    property Live: TLiveRoute read GetLiveRoute;
   published
     /// <summary>
     /// The OpenAI API uses API keys for authentication.
@@ -452,6 +549,7 @@ type
     /// subscription quota.
     /// </summary>
     property Organization: string read GetOrganization write SetOrganization;
+    property Project: string read GetProject write SetProject;
     /// <summary>
     /// Http client proxy
     /// </summary>
@@ -497,6 +595,7 @@ type
     /// subscription quota.
     /// </summary>
     property Organization;
+    property Project;
     /// <summary>
     /// Http client proxy
     /// </summary>
@@ -520,7 +619,7 @@ type
     property CustomHeaders;
   end;
 
-function chat(const Token, Prompt: string; const Model: string = 'gpt-4'): string;
+function chat(const Token, Prompt: string; const Model: string = 'gpt-6-luna'): string;
 
 function input(const Print: string = ''): string;
 
@@ -530,6 +629,230 @@ implementation
 
 uses
   OpenAI.Utils.ChatHistory;
+
+function TOpenAI.GetResponsesRoute: TResponsesRoute;
+begin
+  TMonitor.Enter(Self);
+  try
+    if FResponsesRoute = nil then
+      FResponsesRoute := TResponsesRoute.CreateRoute(FAPI);
+    Result := FResponsesRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TOpenAIComponent.GetResponsesRoute: TResponsesRoute;
+begin
+  Result := FOpenAI.Responses;
+end;
+
+function TOpenAI.GetConversationsRoute: TConversationsRoute;
+begin
+  TMonitor.Enter(Self);
+  try
+    if FConversationsRoute = nil then
+      FConversationsRoute := TConversationsRoute.CreateRoute(FAPI);
+    Result := FConversationsRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TOpenAIComponent.GetConversationsRoute: TConversationsRoute;
+begin
+  Result := FOpenAI.Conversations;
+end;
+
+function TOpenAI.GetBatchesRoute: TBatchesRoute;
+begin
+  TMonitor.Enter(Self);
+  try
+    if FBatchesRoute = nil then
+      FBatchesRoute := TBatchesRoute.CreateRoute(FAPI);
+    Result := FBatchesRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TOpenAIComponent.GetBatchesRoute: TBatchesRoute;
+begin
+  Result := FOpenAI.Batches;
+end;
+
+function TOpenAI.GetVectorStoresRoute: TVectorStoresRoute;
+begin
+  TMonitor.Enter(Self);
+  try
+    if FVectorStoresRoute = nil then
+      FVectorStoresRoute := TVectorStoresRoute.CreateRoute(FAPI);
+    Result := FVectorStoresRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TOpenAIComponent.GetVectorStoresRoute: TVectorStoresRoute;
+begin
+  Result := FOpenAI.VectorStores;
+end;
+
+function TOpenAI.GetUploadsRoute: TUploadsRoute;
+begin
+  TMonitor.Enter(Self);
+  try
+    if FUploadsRoute = nil then
+      FUploadsRoute := TUploadsRoute.CreateRoute(FAPI);
+    Result := FUploadsRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TOpenAIComponent.GetUploadsRoute: TUploadsRoute;
+begin
+  Result := FOpenAI.Uploads;
+end;
+
+function TOpenAI.GetContainersRoute: TContainersRoute;
+begin
+  TMonitor.Enter(Self);
+  try
+    if FContainersRoute = nil then
+      FContainersRoute := TContainersRoute.CreateRoute(FAPI);
+    Result := FContainersRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TOpenAIComponent.GetContainersRoute: TContainersRoute;
+begin
+  Result := FOpenAI.Containers;
+end;
+
+function TOpenAI.GetSkillsRoute: TSkillsRoute;
+begin
+  TMonitor.Enter(Self);
+  try
+    if FSkillsRoute = nil then
+      FSkillsRoute := TSkillsRoute.CreateRoute(FAPI);
+    Result := FSkillsRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TOpenAIComponent.GetSkillsRoute: TSkillsRoute;
+begin
+  Result := FOpenAI.Skills;
+end;
+
+function TOpenAI.GetAdministrationRoute: TAdministrationRoute;
+begin
+  TMonitor.Enter(Self);
+  try
+    if FAdministrationRoute = nil then
+      FAdministrationRoute := TAdministrationRoute.CreateRoute(FAPI);
+    Result := FAdministrationRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TOpenAIComponent.GetAdministrationRoute: TAdministrationRoute;
+begin
+  Result := FOpenAI.Administration;
+end;
+
+function TOpenAI.GetWebhooksRoute: TWebhooksRoute;
+begin
+  TMonitor.Enter(Self);
+  try
+    if FWebhooksRoute = nil then
+      FWebhooksRoute := TWebhooksRoute.CreateRoute(FAPI);
+    Result := FWebhooksRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TOpenAIComponent.GetWebhooksRoute: TWebhooksRoute;
+begin
+  Result := FOpenAI.Webhooks;
+end;
+
+function TOpenAI.GetRealtimeRoute: TRealtimeRoute;
+begin
+  TMonitor.Enter(Self);
+  try
+    if FRealtimeRoute = nil then
+      FRealtimeRoute := TRealtimeRoute.CreateRoute(FAPI);
+    Result := FRealtimeRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TOpenAIComponent.GetRealtimeRoute: TRealtimeRoute;
+begin
+  Result := FOpenAI.Realtime;
+end;
+
+function TOpenAI.GetProject: string;
+begin
+  Result := FAPI.Project;
+end;
+
+procedure TOpenAI.SetProject(const Value: string);
+begin
+  FAPI.Project := Value;
+end;
+
+function TOpenAIComponent.GetProject: string;
+begin
+  Result := FOpenAI.Project;
+end;
+
+procedure TOpenAIComponent.SetProject(const Value: string);
+begin
+  FOpenAI.Project := Value;
+end;
+
+function TOpenAI.GetLiveRoute: TLiveRoute;
+begin
+  TMonitor.Enter(Self);
+  try
+    if FLiveRoute = nil then
+      FLiveRoute := TLiveRoute.CreateRoute(FAPI);
+    Result := FLiveRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TOpenAIComponent.GetLiveRoute: TLiveRoute;
+begin
+  Result := FOpenAI.Live;
+end;
+
+function TOpenAI.GetAgentsRoute: TAgentsRoute;
+begin
+  TMonitor.Enter(Self);
+  try
+    if FAgentsRoute = nil then
+      FAgentsRoute := TAgentsRoute.CreateRoute(FAPI);
+    Result := FAgentsRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
+end;
+
+function TOpenAIComponent.GetAgentsRoute: TAgentsRoute;
+begin
+  Result := FOpenAI.Agents;
+end;
 
 procedure print(const Text: string; const NewLine: Boolean);
 begin
@@ -618,6 +941,19 @@ begin
   FFineTuningRoute.Free;
   FChatRoute.Free;
   FAudioRoute.Free;
+  FAssistantsRoute.Free;
+  FResponsesRoute.Free;
+  FConversationsRoute.Free;
+  FBatchesRoute.Free;
+  FVectorStoresRoute.Free;
+  FUploadsRoute.Free;
+  FContainersRoute.Free;
+  FSkillsRoute.Free;
+  FAdministrationRoute.Free;
+  FWebhooksRoute.Free;
+  FRealtimeRoute.Free;
+  FAgentsRoute.Free;
+  FLiveRoute.Free;
   FAPI.Free;
   inherited;
 end;
@@ -629,16 +965,26 @@ end;
 
 function TOpenAI.GetAssistantsRoute: TAssistantsRoute;
 begin
-  if not Assigned(FAssistantsRoute) then
-    FAssistantsRoute := TAssistantsRoute.CreateRoute(API);
-  Result := FAssistantsRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FAssistantsRoute) then
+      FAssistantsRoute := TAssistantsRoute.CreateRoute(API);
+    Result := FAssistantsRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetAudioRoute: TAudioRoute;
 begin
-  if not Assigned(FAudioRoute) then
-    FAudioRoute := TAudioRoute.CreateRoute(API);
-  Result := FAudioRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FAudioRoute) then
+      FAudioRoute := TAudioRoute.CreateRoute(API);
+    Result := FAudioRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetAzureAPIVersion: string;
@@ -658,72 +1004,122 @@ end;
 
 function TOpenAI.GetChatRoute: TChatRoute;
 begin
-  if not Assigned(FChatRoute) then
-    FChatRoute := TChatRoute.CreateRoute(API);
-  Result := FChatRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FChatRoute) then
+      FChatRoute := TChatRoute.CreateRoute(API);
+    Result := FChatRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetCompletionsRoute: TCompletionsRoute;
 begin
-  if not Assigned(FCompletionsRoute) then
-    FCompletionsRoute := TCompletionsRoute.CreateRoute(API);
-  Result := FCompletionsRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FCompletionsRoute) then
+      FCompletionsRoute := TCompletionsRoute.CreateRoute(API);
+    Result := FCompletionsRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetEditsRoute: TEditsRoute;
 begin
-  if not Assigned(FEditsRoute) then
-    FEditsRoute := TEditsRoute.CreateRoute(API);
-  Result := FEditsRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FEditsRoute) then
+      FEditsRoute := TEditsRoute.CreateRoute(API);
+    Result := FEditsRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetEmbeddingsRoute: TEmbeddingsRoute;
 begin
-  if not Assigned(FEmbeddingsRoute) then
-    FEmbeddingsRoute := TEmbeddingsRoute.CreateRoute(API);
-  Result := FEmbeddingsRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FEmbeddingsRoute) then
+      FEmbeddingsRoute := TEmbeddingsRoute.CreateRoute(API);
+    Result := FEmbeddingsRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetEnginesRoute: TEnginesRoute;
 begin
-  if not Assigned(FEnginesRoute) then
-    FEnginesRoute := TEnginesRoute.CreateRoute(API);
-  Result := FEnginesRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FEnginesRoute) then
+      FEnginesRoute := TEnginesRoute.CreateRoute(API);
+    Result := FEnginesRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetFilesRoute: TFilesRoute;
 begin
-  if not Assigned(FFilesRoute) then
-    FFilesRoute := TFilesRoute.CreateRoute(API);
-  Result := FFilesRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FFilesRoute) then
+      FFilesRoute := TFilesRoute.CreateRoute(API);
+    Result := FFilesRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetFineTunesRoute: TFineTunesRoute;
 begin
-  if not Assigned(FFineTunesRoute) then
-    FFineTunesRoute := TFineTunesRoute.CreateRoute(API);
-  Result := FFineTunesRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FFineTunesRoute) then
+      FFineTunesRoute := TFineTunesRoute.CreateRoute(API);
+    Result := FFineTunesRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetFineTuningRoute: TFineTuningRoute;
 begin
-  if not Assigned(FFineTuningRoute) then
-    FFineTuningRoute := TFineTuningRoute.CreateRoute(API);
-  Result := FFineTuningRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FFineTuningRoute) then
+      FFineTuningRoute := TFineTuningRoute.CreateRoute(API);
+    Result := FFineTuningRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetImagesAzureRoute: TImagesAzureRoute;
 begin
-  if not Assigned(FImagesAzureRoute) then
-    FImagesAzureRoute := TImagesAzureRoute.CreateRoute(API);
-  Result := FImagesAzureRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FImagesAzureRoute) then
+      FImagesAzureRoute := TImagesAzureRoute.CreateRoute(API);
+    Result := FImagesAzureRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetImagesRoute: TImagesRoute;
 begin
-  if not Assigned(FImagesRoute) then
-    FImagesRoute := TImagesRoute.CreateRoute(API);
-  Result := FImagesRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FImagesRoute) then
+      FImagesRoute := TImagesRoute.CreateRoute(API);
+    Result := FImagesRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetIsAzure: Boolean;
@@ -738,16 +1134,26 @@ end;
 
 function TOpenAI.GetModelsRoute: TModelsRoute;
 begin
-  if not Assigned(FModelsRoute) then
-    FModelsRoute := TModelsRoute.CreateRoute(API);
-  Result := FModelsRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FModelsRoute) then
+      FModelsRoute := TModelsRoute.CreateRoute(API);
+    Result := FModelsRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetModerationsRoute: TModerationsRoute;
 begin
-  if not Assigned(FModerationsRoute) then
-    FModerationsRoute := TModerationsRoute.CreateRoute(API);
-  Result := FModerationsRoute;
+  TMonitor.Enter(Self);
+  try
+    if not Assigned(FModerationsRoute) then
+      FModerationsRoute := TModerationsRoute.CreateRoute(API);
+    Result := FModerationsRoute;
+  finally
+    TMonitor.Exit(Self);
+  end;
 end;
 
 function TOpenAI.GetOrganization: string;
@@ -814,7 +1220,7 @@ end;
 
 destructor TOpenAIComponent.Destroy;
 begin
-  FOpenAI.Free;
+  FOpenAI := nil;
   FCustomHeaders.Free;
   FProxy.Free;
   inherited;
@@ -827,8 +1233,8 @@ var
 begin
   for i := 0 to FCustomHeaders.Count - 1 do
     FHeaders := FHeaders + [TNameValuePair.Create(
-    THTTPHeader(FCustomHeaders.Items[i]).Name,
-    THTTPHeader(FCustomHeaders.Items[i]).Value)];
+      THTTPHeader(FCustomHeaders.Items[i]).Name,
+      THTTPHeader(FCustomHeaders.Items[i]).Value)];
   API.CustomHeaders := FHeaders;
 end;
 

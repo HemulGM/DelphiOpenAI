@@ -15,6 +15,7 @@ type
     /// The input text to classify
     /// </summary>
     function Input(const Value: TArray<string>): TModerationsParams; overload;
+    function Input(const Value: TArray<TJSONParam>): TModerationsParams; overload;
     /// <summary>
     /// Two content moderations models are available: "text-moderation-stable" and "text-moderation-latest".
     /// The default is text-moderation-latest which will be automatically upgraded over time.
@@ -22,12 +23,15 @@ type
     /// we will provide advanced notice before updating the model. Accuracy of text-moderation-stable may be
     /// slightly lower than for text-moderation-latest.
     /// </summary>
-    function Model(const Value: string = 'text-moderation-latest'): TModerationsParams;
+    function Model(const Value: string = 'omni-moderation-latest'): TModerationsParams;
     constructor Create; reintroduce;
   end;
 
   TCategoryScores = class
   private
+    FIllicit: Extended;
+    [JSONName('illicit/violent')]
+    FIllicit_violent: Extended;
     FHate: Extended;
     [JSONName('hate/threatening')]
     FHatethreatening: Extended;
@@ -53,6 +57,8 @@ type
     /// is harrassment.
     /// </summary>
     property Hate: Extended read FHate write FHate;
+    property Illicit: Extended read FIllicit write FIllicit;
+    property IllicitViolent: Extended read FIllicit_violent write FIllicit_violent;
     /// <summary>
     /// Hateful content that also includes violence or serious harm towards the targeted group based on race,
     /// gender, ethnicity, religion, nationality, sexual orientation, disability status, or caste.
@@ -101,6 +107,9 @@ type
 
   TCategories = class
   private
+    FIllicit: Boolean;
+    [JSONName('illicit/violent')]
+    FIllicit_violent: Boolean;
     FHate: Boolean;
     [JSONName('hate/threatening')]
     FHatethreatening: Boolean;
@@ -126,6 +135,8 @@ type
     /// is harrassment.
     /// </summary>
     property Hate: Boolean read FHate write FHate;
+    property Illicit: Boolean read FIllicit write FIllicit;
+    property IllicitViolent: Boolean read FIllicit_violent write FIllicit_violent;
     /// <summary>
     /// Hateful content that also includes violence or serious harm towards the targeted group based on race,
     /// gender, ethnicity, religion, nationality, sexual orientation, disability status, or caste.
@@ -172,10 +183,55 @@ type
     property ViolenceOrGraphic: Boolean read FViolencegraphic write FViolencegraphic;
   end;
 
+  TCategoryAppliedInputTypes = class
+  private
+    [JSONName('sexual')]
+    Fsexual: TArray<string>;
+    [JSONName('sexual/minors')]
+    Fsexual_minors: TArray<string>;
+    [JSONName('harassment')]
+    Fharassment: TArray<string>;
+    [JSONName('harassment/threatening')]
+    Fharassment_threatening: TArray<string>;
+    [JSONName('hate')]
+    Fhate: TArray<string>;
+    [JSONName('hate/threatening')]
+    Fhate_threatening: TArray<string>;
+    [JSONName('illicit')]
+    Fillicit: TArray<string>;
+    [JSONName('illicit/violent')]
+    Fillicit_violent: TArray<string>;
+    [JSONName('self-harm')]
+    Fself_harm: TArray<string>;
+    [JSONName('self-harm/intent')]
+    Fself_harm_intent: TArray<string>;
+    [JSONName('self-harm/instructions')]
+    Fself_harm_instructions: TArray<string>;
+    [JSONName('violence')]
+    Fviolence: TArray<string>;
+    [JSONName('violence/graphic')]
+    Fviolence_graphic: TArray<string>;
+  public
+    property Sexual: TArray<string> read Fsexual write Fsexual;
+    property SexualMinors: TArray<string> read Fsexual_minors write Fsexual_minors;
+    property Harassment: TArray<string> read Fharassment write Fharassment;
+    property HarassmentThreatening: TArray<string> read Fharassment_threatening write Fharassment_threatening;
+    property Hate: TArray<string> read Fhate write Fhate;
+    property HateThreatening: TArray<string> read Fhate_threatening write Fhate_threatening;
+    property Illicit: TArray<string> read Fillicit write Fillicit;
+    property IllicitViolent: TArray<string> read Fillicit_violent write Fillicit_violent;
+    property SelfHarm: TArray<string> read Fself_harm write Fself_harm;
+    property SelfHarmIntent: TArray<string> read Fself_harm_intent write Fself_harm_intent;
+    property SelfHarmInstructions: TArray<string> read Fself_harm_instructions write Fself_harm_instructions;
+    property Violence: TArray<string> read Fviolence write Fviolence;
+    property ViolenceGraphic: TArray<string> read Fviolence_graphic write Fviolence_graphic;
+  end;
+
   TResult = class
   private
     FCategories: TCategories;
     FCategory_scores: TCategoryScores;
+    FCategory_applied_input_types: TCategoryAppliedInputTypes;
     FFlagged: Boolean;
   public
     /// <summary>
@@ -186,6 +242,7 @@ type
     /// A list of the categories along with their scores as predicted by model.
     /// </summary>
     property CategoryScores: TCategoryScores read FCategory_scores write FCategory_scores;
+    property CategoryAppliedInputTypes: TCategoryAppliedInputTypes read FCategory_applied_input_types write FCategory_applied_input_types;
     /// <summary>
     /// Whether the content violates OpenAI's usage policies.
     /// </summary>
@@ -228,6 +285,12 @@ type
 
 implementation
 
+function TModerationsParams.Input(const Value: TArray<TJSONParam>): TModerationsParams;
+begin
+  Result := TModerationsParams(Add('input', Value));
+end;
+
+
 { TModerationsRoute }
 
 function TModerationsRoute.Create(ParamProc: TProc<TModerationsParams>): TModerations;
@@ -264,6 +327,7 @@ destructor TResult.Destroy;
 begin
   FCategories.Free;
   FCategory_scores.Free;
+  FCategory_applied_input_types.Free;
   inherited;
 end;
 

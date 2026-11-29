@@ -4,8 +4,9 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.SyncObjs, System.Generics.Collections,
-  System.Threading, OpenAI, OpenAI.Chat, OpenAI.Component.Functions,
-  OpenAI.Utils.ObjectHolder, OpenAI.Component.ChatHistory;
+  System.Threading, OpenAI.API, OpenAI.Chat.Functions, OpenAI, OpenAI.Chat,
+  OpenAI.Component.Functions, OpenAI.Utils.ObjectHolder,
+  OpenAI.Component.ChatHistory;
 
 type
   TChat = OpenAI.Chat.TChat;
@@ -18,6 +19,8 @@ type
 
   TOnFunctionCall = procedure(Sender: TObject; const FuncName, FuncArgs: string) of object;
 
+  TOnCustomToolCall = procedure(Sender: TObject; const Name, Input: string; out Output: string) of object;
+
   TOnError = procedure(Sender: TObject; Error: Exception) of object;
 
   ExceptionChatBusy = class(Exception);
@@ -25,8 +28,15 @@ type
   TOpenAIChatCustom = class(TComponent)
   private
     FClient: TOpenAIClient;
+    FBusy: Boolean;
+    FToken, FLifetime: IRequestCancellation;
+    FConversation: TArray<TChatMessageBuild>;
+    FActiveFunctions: TArray<IChatFunction>;
+    FToolRounds, FMaxToolRounds: Integer;
+    FOnCustomToolCall: TOnCustomToolCall;
     FTask: ITask;
     FModel: string;
+    FReasoningEffort: TReasoningEffort;
     FN: Integer;
     FPresencePenalty: Single;
     FStream: Boolean;
@@ -42,7 +52,6 @@ type
     FOnBeginWork: TNotifyEvent;
     FOnEndWork: TNotifyEvent;
     FOnChatDelta: TOnChatDelta;
-    FDoStreamStop: Boolean;
     FFunctions: TOpenAIChatFunctions;
     FOnFunctionCall: TOnFunctionCall;
     FHistory: TOpenAIChatHistoryCustom;
@@ -71,6 +80,7 @@ type
     procedure DoFunctionCall(ChatFunctions: TArray<TChatToolCall>);
     procedure SetHistory(const Value: TOpenAIChatHistoryCustom);
   protected
+    procedure Notification(AComponent: TComponent; Operation: TOperation); override;
     procedure DoChat(Chat: TChat); virtual;
     procedure DoChatDelta(Chat: TChat; IsDone: Boolean); virtual;
     procedure DoError(E: Exception); virtual;
@@ -84,6 +94,7 @@ type
     property Functions: TOpenAIChatFunctions read FFunctions write SetFunctions;
     property History: TOpenAIChatHistoryCustom read FHistory write SetHistory;
     property Model: string read FModel write SetModel;
+    property ReasoningEffort: TReasoningEffort read FReasoningEffort write FReasoningEffort;
     property Temperature: Single read FTemperature write SetTemperature;
     property TopP: Single read FTopP write SetTopP;
     property N: Integer read FN write SetN;
@@ -100,6 +111,8 @@ type
     procedure Send(const Messages: TArray<TChatMessageBuild>);
     procedure StopStream;
   public
+    property MaxToolRounds: Integer read FMaxToolRounds write FMaxToolRounds;
+    property OnCustomToolCall: TOnCustomToolCall read FOnCustomToolCall write FOnCustomToolCall;
     property OnChat: TOnChat read FOnChat write SetOnChat;
     property OnChatDelta: TOnChatDelta read FOnChatDelta write SetOnChatDelta;
     property OnFunctionCall: TOnFunctionCall read FOnFunctionCall write SetOnFunctionCall;
@@ -118,6 +131,7 @@ type
     /// </summary>
     /// <seealso>https://platform.openai.com/docs/models/model-endpoint-compatibility</seealso>
     property Model;
+    property ReasoningEffort default TReasoningEffort.None;
     /// <summary>
     /// What sampling temperature to use, between 0 and 2. Higher values like 0.8 will make the output more random,
     /// while lower values like 0.2 will make it more focused and deterministic.
@@ -168,6 +182,8 @@ type
     property OnChat;
     property OnChatDelta;
     property OnError;
+    property MaxToolRounds;
+    property OnCustomToolCall;
     property OnBeginWork;
     property OnEndWork;
   end;
@@ -175,23 +191,26 @@ type
 implementation
 
 uses
-  OpenAI.Chat.Functions;
+  System.Generics.Defaults;
 
 { TOpenAIChatCustom }
 
 procedure TOpenAIChatCustom.CheckTask;
 begin
-  if FTask <> nil then
+  if FBusy then
     raise ExceptionChatBusy.Create('Already running');
 end;
 
 constructor TOpenAIChatCustom.Create(AOwner: TComponent);
 begin
   inherited;
+  FLifetime := TRequestCancellation.Create;
+  FMaxToolRounds := 16;
   FStop := TStringList.Create;
   FTemperature := 1;
   FStream := False;
-  FModel := 'gpt-4';
+  FModel := 'gpt-6-luna';
+  FReasoningEffort := TReasoningEffort.None;
   FTopP := 1;
   FN := 1;
   FMaxTokens := 1024;
@@ -202,14 +221,28 @@ end;
 
 destructor TOpenAIChatCustom.Destroy;
 begin
-  FDoStreamStop := True;
-  if Assigned(FTask) then
-  begin
-    var WTask := FTask;
-    WTask.Wait;
-  end;
+  FLifetime.Cancel;
+  StopStream;
+  if FTask <> nil then
+    FTask.Wait;
   FStop.Free;
   inherited;
+end;
+
+procedure TOpenAIChatCustom.Notification(AComponent: TComponent; Operation: TOperation);
+begin
+  inherited;
+  if Operation <> opRemove then
+    Exit;
+  if AComponent = FClient then
+  begin
+    FClient := nil;
+    StopStream;
+  end;
+  if AComponent = FFunctions then
+    FFunctions := nil;
+  if AComponent = FHistory then
+    FHistory := nil;
 end;
 
 procedure TOpenAIChatCustom.DoBeginWork;
@@ -219,29 +252,100 @@ begin
 end;
 
 procedure TOpenAIChatCustom.DoFunctionCall(ChatFunctions: TArray<TChatToolCall>);
+var
+  Call: TChatToolCall;
+  Fn: IChatFunction;
+  Output: string;
+  Found: Boolean;
+  Message: TChatMessageBuild;
+  Lifetime, Token: IRequestCancellation;
+  Functions: TArray<IChatFunction>;
 begin
-  var FuncMessages: TArray<TChatMessageBuild> := [];
-  for var Func in ChatFunctions do
+  Lifetime := FLifetime;
+  Token := FToken;
+  Functions := Copy(FActiveFunctions);
+  Inc(FToolRounds);
+  if FToolRounds > FMaxToolRounds then
+    raise EInvalidOpException.Create('Tool call round limit exceeded');
+  for Call in ChatFunctions do
   begin
-    if Assigned(FOnFunctionCall) then
-      FOnFunctionCall(Self, Func.&Function.Name, Func.&Function.Arguments);
-    FuncMessages := FuncMessages +
-      [TChatMessageBuild.Func(FFunctions.Call(Func.&Function.Name, Func.&Function.Arguments), Func.&Function.Name)];
+    if (FToken <> nil) and FToken.IsCancelled then
+      Exit;
+    Found := False;
+    Output := '';
+    if (Call.&Type = 'function') and (Call.&Function <> nil) then
+    begin
+      if Assigned(FOnFunctionCall) then
+        FOnFunctionCall(Self, Call.&Function.Name, Call.&Function.Arguments);
+      if Lifetime.IsCancelled or Token.IsCancelled then
+        Exit;
+      for Fn in Functions do
+        if Fn.Name = Call.&Function.Name then
+        begin
+          Output := Fn.Execute(Call.&Function.Arguments);
+          Found := True;
+          Break;
+        end;
+    end
+    else if (Call.&Type = 'custom') and (Call.Custom <> nil) and Assigned(FOnCustomToolCall) then
+    begin
+      FOnCustomToolCall(Self, Call.Custom.Name, Call.Custom.Input, Output);
+      Found := True;
+    end;
+    if Lifetime.IsCancelled or Token.IsCancelled then
+      Exit;
+    if not Found then
+      raise EInvalidOpException.Create('No handler for tool call ' + Call.Id);
+    Message := TChatMessageBuild.Tool(Output, Call.Id);
+    FConversation := FConversation + [Message];
+    if FHistory <> nil then
+      FHistory.Items.Add(Message);
   end;
-  if Length(FuncMessages) > 0 then
-    InternalSend(FuncMessages);
+  if (FToken <> nil) and FToken.IsCancelled then
+    Exit;
+  if FStream then
+    InternalStreamSend(FConversation)
+  else
+    InternalSend(FConversation);
 end;
 
 procedure TOpenAIChatCustom.DoChat(Chat: TChat);
+var
+  Message: TChatMessageBuild;
+  Calls: TArray<TChatToolCallBuild>;
+  Call: TChatToolCall;
+  Build: TChatToolCallBuild;
 begin
-  if Length(Chat.Choices) > 0 then
-    if Assigned(Chat.Choices[0].Message) then
-      if Length(Chat.Choices[0].Message.ToolCalls) > 0 then
+  if (Length(Chat.Choices) > 0) and (Chat.Choices[0].Message <> nil) then
+  begin
+    Calls := nil;
+    for Call in Chat.Choices[0].Message.ToolCalls do
+    begin
+      Build := Default(TChatToolCallBuild);
+      Build.Id := Call.Id;
+      Build.&Type := Call.&Type;
+      if Call.&Function <> nil then
+        Build.&Function := TFunctionCallBuild.Create(Call.&Function.Name, Call.&Function.Arguments);
+      if Call.Custom <> nil then
       begin
-        DoFunctionCall(Chat.Choices[0].Message.ToolCalls);
-        Exit;
+        Build.CustomName := Call.Custom.Name;
+        Build.CustomInput := Call.Custom.Input;
       end;
-
+      Calls := Calls + [Build];
+    end;
+    Message := TChatMessageBuild.AssistantTool(Chat.Choices[0].Message.Content, Calls);
+    Message.Refusal := Chat.Choices[0].Message.Refusal;
+    if Chat.Choices[0].Message.Audio <> nil then
+      Message.AudioId := Chat.Choices[0].Message.Audio.Id;
+    FConversation := FConversation + [Message];
+    if FHistory <> nil then
+      FHistory.Items.Add(Message);
+    if Length(Calls) > 0 then
+    begin
+      DoFunctionCall(Chat.Choices[0].Message.ToolCalls);
+      Exit;
+    end;
+  end;
   if Assigned(FOnChat) then
     FOnChat(Self, Chat);
 end;
@@ -255,6 +359,9 @@ end;
 procedure TOpenAIChatCustom.DoEndWork;
 begin
   FTask := nil;
+  FBusy := False;
+  FToken := nil;
+  FActiveFunctions := nil;
   if Assigned(FOnEndWork) then
     FOnEndWork(Self);
 end;
@@ -267,245 +374,310 @@ end;
 
 function TOpenAIChatCustom.GetIsBusy: Boolean;
 begin
-  Result := FTask <> nil;
+  Result := FBusy;
 end;
 
 procedure TOpenAIChatCustom.Send(const Messages: TArray<TChatMessageBuild>);
+var
+  Lifetime: IRequestCancellation;
 begin
+  Lifetime := FLifetime;
+  if TThread.CurrentThread.ThreadID <> MainThreadID then
+    raise EInvalidOpException.Create('Chat component Send must be called on the main thread');
   CheckTask;
-  if Assigned(FHistory) then
+  if FClient = nil then
+    raise EInvalidOpException.Create('Chat Client is not assigned');
+  FToken := TRequestCancellation.Create;
+  FToolRounds := 0;
+  FBusy := True;
+  FActiveFunctions := nil;
+  if FFunctions <> nil then
+    FActiveFunctions := FFunctions.GetList;
+  if FHistory <> nil then
   begin
     FHistory.Items.AddRange(Messages);
-    if not Stream then
-      InternalSend(FHistory.Items.ToArray)
-    else
-      InternalStreamSend(FHistory.Items.ToArray);
+    FConversation := FHistory.Items.ToArray;
   end
   else
-  begin
-    if not Stream then
-      InternalSend(Messages)
+    FConversation := Copy(Messages);
+  try
+    DoBeginWork;
+    if Lifetime.IsCancelled then
+      Exit;
+    if Stream then
+      InternalStreamSend(FConversation)
     else
-      InternalStreamSend(Messages);
+      InternalSend(FConversation);
+  except
+    if not Lifetime.IsCancelled then
+      DoEndWork;
+    raise;
   end;
 end;
 
 procedure TOpenAIChatCustom.InternalSend(const Messages: TArray<TChatMessageBuild>);
 begin
-  var CurrentChat := Self;
-  var FMessages := Messages;
-  var FSync := Self.FSynchronize;
-  var FModel := Self.FModel;
-  var FTemperature := Self.FTemperature;
-  var FTopP := Self.FTopP;
-  var FN := Self.FN;
-  var FStop := Self.FStop.ToStringArray;
-  var FMaxTokens := Self.FMaxTokens;
-  var FPresencePenalty := Self.FPresencePenalty;
-  var FFrequencyPenalty := Self.FFrequencyPenalty;
-  var FUser := Self.FUser;
-  var FChatTools: TArray<TChatToolParam> := [];
+  // InternalStreamSend snapshots settings and also handles the non-streaming path.
+  InternalStreamSend(Messages);
+end;
 
-  if Assigned(FFunctions) then
-    for var Item in FFunctions.GetList do
-      FChatTools := FChatTools + [TChatToolFunctionParam.Create(Item)];
-
-  FTask := TaskRun(Self,
-    procedure(Holder: IComponentHolder)
+procedure TOpenAIChatCustom.InternalStreamSend(const Messages: TArray<TChatMessageBuild>);
+var
+  Instance: IOpenAI;
+  Route: TChatRoute;
+  Token, Lifetime: IRequestCancellation;
+  CurrentChat: TOpenAIChatCustom;
+  FMessages: TArray<TChatMessageBuild>;
+  Configure: TProc<TChatParams>;
+  Functions: TArray<IChatFunction>;
+  Model: string;
+  Reasoning: TReasoningEffort;
+  Temperature, TopP, PresencePenalty, FrequencyPenalty: Single;
+  N, MaxTokens: Integer;
+  Stop: TArray<string>;
+  User: string;
+  Streaming, Synchronize: Boolean;
+begin
+  if FClient = nil then
+    raise EInvalidOpException.Create('Chat Client is not assigned');
+  Instance := FClient.ClientInstance;
+  Route := Instance.Chat;
+  Token := FToken;
+  Lifetime := FLifetime;
+  CurrentChat := Self;
+  FMessages := Copy(Messages);
+  Functions := Copy(FActiveFunctions);
+  Model := FModel;
+  Reasoning := FReasoningEffort;
+  Temperature := FTemperature;
+  TopP := FTopP;
+  N := Fn;
+  MaxTokens := FMaxTokens;
+  Stop := FStop.ToStringArray;
+  PresencePenalty := FPresencePenalty;
+  FrequencyPenalty := FFrequencyPenalty;
+  User := FUser;
+  Streaming := FStream;
+  Synchronize := FSynchronize;
+  Configure :=
+    procedure(Params: TChatParams)
+    var
+      Tools: TArray<TChatToolParam>;
+      Fn: IChatFunction;
     begin
+      Params.Messages(FMessages);
+      Params.Model(Model);
+      if (Reasoning <> TReasoningEffort.None) or Model.StartsWith('gpt-6-luna', True) or Model.StartsWith('gpt-6-sol', True) then
+        Params.ReasoningEffort(Reasoning);
+      if (Reasoning = TReasoningEffort.None) and not Model.StartsWith('gpt-6-astra', True) and
+        not Model.StartsWith('gpt-6.1-sol', True) and not Model.StartsWith('gpt-5', True) and
+        not Model.StartsWith('o1', True) and not Model.StartsWith('o3', True) and not Model.StartsWith('o4', True) then
+      begin
+        Params.Temperature(Temperature);
+        Params.TopP(TopP);
+      end;
+      Params.N(N);
+      Params.MaxCompletionTokens(MaxTokens);
+      if Length(Stop) > 0 then
+        Params.Stop(Stop);
+      if PresencePenalty <> 0 then
+        Params.PresencePenalty(PresencePenalty);
+      if FrequencyPenalty <> 0 then
+        Params.FrequencyPenalty(FrequencyPenalty);
+      if User <> '' then
+        Params.User(User);
+      Tools := nil;
       try
-        var Chat: TChat;
-        try
-          Chat := FClient.Chat.Create(
-            procedure(Params: TChatParams)
-            begin
-              Params.Messages(FMessages);
-              Params.Model(FModel);
-              Params.Temperature(FTemperature);
-              Params.TopP(FTopP);
-              Params.N(FN);
-              if Length(FStop) > 0 then
-                Params.Stop(FStop);
-              Params.MaxTokens(FMaxTokens);
-              Params.PresencePenalty(FPresencePenalty);
-              Params.FrequencyPenalty(FFrequencyPenalty);
-              Params.User(FUser);
-              if Length(FChatTools) > 0 then
-                Params.Tools(FChatTools);
-            end);
-          if not Holder.IsLive then
-          begin
-            Chat.Free;
-            Exit;
-          end;
-        except
-          on E: Exception do
-          begin
-            if FSync then
-            begin
-              var Err := AcquireExceptionObject;
-              Queue(
-                procedure
-                begin
-                  try
-                    if Holder.IsLive then
-                      CurrentChat.DoError(E);
-                  finally
-                    Err.Free;
-                  end;
-                end);
-            end
-            else
-            begin
-              if Holder.IsLive then
-                CurrentChat.DoError(E);
-            end;
-            Exit;
-          end;
+        for Fn in Functions do
+          Tools := Tools + [TChatToolFunctionParam.Create(Fn)];
+        if Length(Tools) > 0 then
+        begin
+          Params.Tools(Tools);
+          Tools := nil;
         end;
-        if FSync then
+      finally
+        for var Tool in Tools do
+          Tool.Free;
+      end;
+    end;
+  FTask := TTask.Create(
+    procedure
+    var
+      Chat, FinalChat: TChat;
+      Choice: TChatChoice;
+      Delta: TChatMessage;
+      Calls: TObjectDictionary<Integer, TChatToolCall>;
+      Call: TChatToolCall;
+      Ordered: TArray<TChatToolCall>;
+      Success: Boolean;
+      ErrorObject: TObject;
+    begin
+      if Instance = nil then
+        Exit;
+      // Keep Instance captured and alive until transport and all callbacks finish.
+      Route.API.Cancellation := Token;
+      Chat := nil;
+      FinalChat := nil;
+      Calls := nil;
+      try
+        try
+          Success := not Token.IsCancelled;
+          if Success and not Streaming then
+            Chat := Route.Create(Configure)
+          else if Success then
+          begin
+            FinalChat := TChat.Create;
+            Choice := TChatChoice.Create;
+            Choice.Message := TChatMessage.Create;
+            Choice.Message.Role := 'assistant';
+            FinalChat.Choices := [Choice];
+            Calls := TObjectDictionary<Integer, TChatToolCall>.Create([doOwnsValues]);
+            Success := Route.CreateStream(Configure,
+              procedure(var Chunk: TChat; IsDone: Boolean; var Cancel: Boolean)
+              begin
+                if Token.IsCancelled then
+                begin
+                  Cancel := True;
+                  Exit;
+                end;
+                if (Chunk <> nil) then
+                  for var ChunkChoice in Chunk.Choices do
+                    if (ChunkChoice.Index = 0) and (ChunkChoice.Delta <> nil) then
+                    begin
+                      Delta := ChunkChoice.Delta;
+                      Choice.Message.Content := Choice.Message.Content + Delta.Content;
+                      Choice.Message.Refusal := Choice.Message.Refusal + Delta.Refusal;
+                      for var Fragment in Delta.ToolCalls do
+                      begin
+                        if not Calls.TryGetValue(Fragment.Index, Call) then
+                        begin
+                          Call := TChatToolCall.Create;
+                          Call.Index := Fragment.Index;
+                          Calls.Add(Fragment.Index, Call);
+                        end;
+                        if Fragment.Id <> '' then
+                          Call.Id := Fragment.Id;
+                        if Fragment.&Type <> '' then
+                          Call.&Type := Fragment.&Type;
+                        if Fragment.&Function <> nil then
+                        begin
+                          if Call.&Function = nil then
+                            Call.&Function := TChatFunctionCall.Create;
+                          Call.&Function.Name := Call.&Function.Name + Fragment.&Function.Name;
+                          Call.&Function.Arguments := Call.&Function.Arguments + Fragment.&Function.Arguments;
+                        end;
+                        if Fragment.Custom <> nil then
+                        begin
+                          if Call.Custom = nil then
+                            Call.Custom := TChatCustomToolCall.Create;
+                          Call.Custom.Name := Call.Custom.Name + Fragment.Custom.Name;
+                          Call.Custom.Input := Call.Custom.Input + Fragment.Custom.Input;
+                        end;
+                      end;
+                    end;
+                if Synchronize then
+                begin
+                  var QueuedChunk := Chunk;
+                  Chunk := nil;
+                  Queue(
+                    procedure
+                    begin
+                      try
+                        if not Lifetime.IsCancelled then
+                          CurrentChat.DoChatDelta(QueuedChunk, IsDone);
+                      finally
+                        QueuedChunk.Free;
+                      end;
+                    end);
+                end
+                else if not Lifetime.IsCancelled then
+                  CurrentChat.DoChatDelta(Chunk, IsDone);
+              end);
+            Ordered := Calls.Values.ToArray;
+            TArray.Sort<TChatToolCall>(Ordered, TComparer<TChatToolCall>.Construct(
+              function(const Left, Right: TChatToolCall): Integer
+              begin
+                Result := Left.Index - Right.Index;
+              end));
+            for var CompletedCall in Ordered do
+              Calls.ExtractPair(CompletedCall.Index);
+            Choice.Message.ToolCalls := Ordered;
+            Chat := FinalChat;
+            FinalChat := nil;
+          end;
+          if Token.IsCancelled then
+            Success := False;
+          var QueuedChat := Chat;
+          Chat := nil;
           Queue(
             procedure
             begin
               try
-                if Holder.IsLive then
-                  CurrentChat.DoChat(Chat);
-              finally
-                Chat.Free;
-              end;
-            end)
-        else
-        try
-          if Holder.IsLive then
-            CurrentChat.DoChat(Chat);
-        finally
-          Chat.Free;
-        end;
-      finally
-        if Holder.IsLive then
-          CurrentChat.DoEndWork;
-      end;
-    end);
-  DoBeginWork;
-  FTask.Start;
-end;
-
-procedure TOpenAIChatCustom.InternalStreamSend(const Messages: TArray<TChatMessageBuild>);
-begin
-  var CurrentChat := Self;
-  var FMessages := Messages;
-  var FSync := Self.FSynchronize;
-  var FModel := Self.FModel;
-  var FTemperature := Self.FTemperature;
-  var FTopP := Self.FTopP;
-  var FN := Self.FN;
-  var FStop := Self.FStop.ToStringArray;
-  var FMaxTokens := Self.FMaxTokens;
-  var FPresencePenalty := Self.FPresencePenalty;
-  var FFrequencyPenalty := Self.FFrequencyPenalty;
-  var FUser := Self.FUser;
-  var FChatTools: TArray<TChatToolParam> := [];
-
-  if Assigned(FFunctions) then
-    for var Item in FFunctions.GetList do
-      FChatTools := FChatTools + [TChatToolFunctionParam.Create(Item)];
-
-  FDoStreamStop := False;
-  FTask := TaskRun(Self,
-    procedure(Holder: IComponentHolder)
-    begin
-      try
-        try
-          var Succ := FClient.Chat.CreateStream(
-            procedure(Params: TChatParams)
-            begin
-              Params.Messages(FMessages);
-              Params.Model(FModel);
-              Params.Temperature(FTemperature);
-              Params.TopP(FTopP);
-              Params.N(FN);
-              if Length(FStop) > 0 then
-                Params.Stop(FStop);
-              Params.Stream;
-              Params.MaxTokens(FMaxTokens);
-              Params.PresencePenalty(FPresencePenalty);
-              Params.FrequencyPenalty(FFrequencyPenalty);
-              Params.User(FUser);
-              if Length(FChatTools) > 0 then
-                Params.Tools(FChatTools);
-            end,
-            procedure(var Chat: TChat; IsDone: Boolean; var Cancel: Boolean)
-            begin
-              if FDoStreamStop then
-              begin
-                Cancel := True;
-                Exit;
-              end;
-              if not Holder.IsLive then
-              begin
-                Cancel := True;
-                Exit;
-              end;
-              if FSync then
-              begin
-                var FChat := Chat;
-                Chat := nil;
-                Queue(
-                  procedure
+                if Lifetime.IsCancelled then
+                  Exit;
+                CurrentChat.FTask := nil;
+                try
+                  if Success then
+                    CurrentChat.DoChat(QueuedChat);
+                except
+                  on E: Exception do
                   begin
                     try
-                      if Holder.IsLive then
-                        CurrentChat.DoChatDelta(FChat, IsDone);
+                      CurrentChat.DoError(E);
                     finally
-                      FChat.Free;
+                      if not Lifetime.IsCancelled then
+                        CurrentChat.DoEndWork;
                     end;
-                  end)
-              end
-              else
-              begin
-                if Holder.IsLive then
-                  CurrentChat.DoChatDelta(Chat, IsDone);
+                    Exit;
+                  end;
+                end;
+                if not Lifetime.IsCancelled then
+                  if CurrentChat.FTask = nil then
+                    CurrentChat.DoEndWork;
+              finally
+                QueuedChat.Free;
               end;
             end);
-          if not Succ then
-            raise Exception.Create('Error');
         except
-          on E: Exception do
-          begin
-            if FSync then
+          ErrorObject := AcquireExceptionObject;
+          Queue(
+            procedure
             begin
-              var Err := AcquireExceptionObject;
-              Queue(
-                procedure
+              try
+                if not Lifetime.IsCancelled then
                 begin
+                  CurrentChat.FTask := nil;
                   try
-                    if Holder.IsLive then
-                      CurrentChat.DoError(E);
+                    if not Token.IsCancelled then
+                      CurrentChat.DoError(Exception(ErrorObject));
                   finally
-                    Err.Free;
+                    if not Lifetime.IsCancelled then
+                      CurrentChat.DoEndWork;
                   end;
-                end);
-            end
-            else
-            begin
-              if Holder.IsLive then
-                CurrentChat.DoError(E);
-            end;
-            Exit;
-          end;
+                end;
+              finally
+                ErrorObject.Free;
+              end;
+            end);
         end;
       finally
-        if Holder.IsLive then
-          CurrentChat.DoEndWork;
+        Calls.Free;
+        FinalChat.Free;
+        Chat.Free;
+        Route.API.Cancellation := nil;
       end;
     end);
-  DoBeginWork;
   FTask.Start;
 end;
 
 procedure TOpenAIChatCustom.SetClient(const Value: TOpenAIClient);
 begin
+  CheckTask;
+  if FClient <> nil then
+    FClient.RemoveFreeNotification(Self);
   FClient := Value;
+  if FClient <> nil then
+    FClient.FreeNotification(Self);
 end;
 
 procedure TOpenAIChatCustom.SetFrequencyPenalty(const Value: Single);
@@ -515,12 +687,22 @@ end;
 
 procedure TOpenAIChatCustom.SetFunctions(const Value: TOpenAIChatFunctions);
 begin
+  CheckTask;
+  if FFunctions <> nil then
+    FFunctions.RemoveFreeNotification(Self);
   FFunctions := Value;
+  if FFunctions <> nil then
+    FFunctions.FreeNotification(Self);
 end;
 
 procedure TOpenAIChatCustom.SetHistory(const Value: TOpenAIChatHistoryCustom);
 begin
+  CheckTask;
+  if FHistory <> nil then
+    FHistory.RemoveFreeNotification(Self);
   FHistory := Value;
+  if FHistory <> nil then
+    FHistory.FreeNotification(Self);
 end;
 
 procedure TOpenAIChatCustom.SetMaxTokens(const Value: Integer);
@@ -535,7 +717,7 @@ end;
 
 procedure TOpenAIChatCustom.SetN(const Value: Integer);
 begin
-  FN := Value;
+  Fn := Value;
 end;
 
 procedure TOpenAIChatCustom.SetOnBeginWork(const Value: TNotifyEvent);
@@ -600,7 +782,8 @@ end;
 
 procedure TOpenAIChatCustom.StopStream;
 begin
-  FDoStreamStop := True;
+  if FToken <> nil then
+    FToken.Cancel;
 end;
 
 end.

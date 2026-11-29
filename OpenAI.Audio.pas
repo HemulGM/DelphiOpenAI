@@ -4,12 +4,12 @@ interface
 
 uses
   System.Classes, System.SysUtils, System.Net.Mime, OpenAI.API.Params,
-  OpenAI.API;
+  OpenAI.API, OpenAI.JSON, OpenAI.Streams, System.JSON;
 
 {$SCOPEDENUMS ON}
 
 type
-  TAudioResponseFormat = (Json, Text, Srt, VerboseJson, Vtt);
+  TAudioResponseFormat = (Json, Text, Srt, VerboseJson, Vtt, DiarizedJson);
 
   TAudioResponseFormatHelper = record helper for TAudioResponseFormat
     function ToString: string;
@@ -22,19 +22,27 @@ type
   end;
 
   TAudioTranscription = class(TMultipartFormData)
+    function Streaming(const Value: Boolean): TAudioTranscription;
+    function ChunkingStrategy(const Value: string): TAudioTranscription; overload;
+    function ChunkingStrategy(const Value: TJSONParam): TAudioTranscription; overload;
+    function Include(const Value: TArray<string>): TAudioTranscription;
+    function Languages(const Value: TArray<string>): TAudioTranscription;
+    function Keywords(const Value: TArray<string>): TAudioTranscription;
+    function KnownSpeakerNames(const Value: TArray<string>): TAudioTranscription;
+    function KnownSpeakerReferences(const Value: TArray<string>): TAudioTranscription;
     /// <summary>
     /// Required.
     /// The audio file object (not file name) to transcribe, in one of these formats: flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, or webm.
     /// </summary>
-    function &File(const FileName: TFileName): TAudioTranscription; overload;
+    function  &File(const FileName: TFileName): TAudioTranscription; overload;
     /// <summary>
     /// Required.
     /// The audio file object (not file name) to transcribe, in one of these formats: flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, or webm.
     /// </summary>
-    function &File(const Stream: TStream; const FileName: TFileName): TAudioTranscription; overload;
+    function  &File(const Stream: TStream; const FileName: TFileName): TAudioTranscription; overload;
     /// <summary>
     /// Required.
-    /// ID of the model to use. Only whisper-1 is currently available.
+    /// ID of the model to use. Choose a supported transcription model.
     /// </summary>
     function Model(const Value: string): TAudioTranscription; overload;
     /// <summary>
@@ -77,12 +85,12 @@ type
     /// Required.
     /// The audio file object (not file name) translate, in one of these formats: flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, or webm.
     /// </summary>
-    function &File(const FileName: TFileName): TAudioTranslation; overload;
+    function  &File(const FileName: TFileName): TAudioTranslation; overload;
     /// <summary>
     /// Required.
     /// The audio file object (not file name) translate, in one of these formats: flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, or webm.
     /// </summary>
-    function &File(const Stream: TStream; const FileName: TFileName): TAudioTranslation; overload;
+    function  &File(const Stream: TStream; const FileName: TFileName): TAudioTranslation; overload;
     /// <summary>
     /// Required.
     /// ID of the model to use. Only whisper-1 (which is powered by our open source Whisper V2 model) is currently available.
@@ -111,8 +119,10 @@ type
   end;
 
   TAudioSpeechParams = class(TJSONParam)
+    function Instructions(const Value: string): TAudioSpeechParams;
+    function StreamFormat(const Value: string): TAudioSpeechParams;
     /// <summary>
-    /// One of the available TTS models: tts-1 or tts-1-hd
+    /// A supported TTS model; defaults to gpt-4o-mini-tts.
     /// </summary>
     /// <seealso>https://platform.openai.com/docs/models/tts</seealso>
     function Model(const Value: string): TAudioSpeechParams;
@@ -127,6 +137,7 @@ type
     /// </summary>
     /// <seealso>https://platform.openai.com/docs/guides/text-to-speech/voice-options</seealso>
     function Voice(const Value: string): TAudioSpeechParams; overload;
+    function Voice(const Value: TJSONParam): TAudioSpeechParams; overload;
     /// <summary>
     /// The format to audio in. Supported formats are mp3, opus, aac, flac, wav, and pcm.
     /// </summary>
@@ -145,10 +156,11 @@ type
   /// <summary>
   /// Represents a transcription response returned by model, based on the provided input.
   /// </summary>
-  TAudioText = class
-  private
+  TAudioText = class(TJSONResource)
+  protected
     FText: string;
   public
+    procedure LoadJSON(const Text: string); override;
     property Text: string read FText write FText;
   end;
 
@@ -175,6 +187,7 @@ type
   TAudioTranscriptionSegment = class
   private
     FId: Int64;
+    FSegmentId: string;
     FSeek: Int64;
     FStart: Extended;
     FEnd: Extended;
@@ -184,11 +197,15 @@ type
     FAvg_logprob: Extended;
     FCompression_ratio: Extended;
     FNo_speech_prob: Extended;
+    FSpeaker: string;
   public
     /// <summary>
     /// Unique identifier of the segment.
     /// </summary>
+    /// The original string or numeric segment ID from the API.
+    property SegmentId: string read FSegmentId;
     property Id: Int64 read FId write FId;
+    property Speaker: string read FSpeaker write FSpeaker;
     /// <summary>
     /// Seek offset of the segment.
     /// </summary>
@@ -231,11 +248,31 @@ type
   /// <summary>
   /// Represents a transcription response returned by model, based on the provided input.
   /// </summary>
-  TAudioTranscriptionObject = class
+  TAudioTranscriptionLanguage = class
   private
-    FText: string;
+    FCode: string;
+  public
+    property Code: string read FCode write FCode;
+  end;
+
+  TAudioTranscriptionLogprob = class
+  private
+    FToken: string;
+    FBytes: TArray<Integer>;
+    FLogprob: Double;
+  public
+    property Token: string read FToken write FToken;
+    property Bytes: TArray<Integer> read FBytes write FBytes;
+    property Logprob: Double read FLogprob write FLogprob;
+  end;
+
+  TAudioTranscriptionObject = class(TAudioText)
+  private
+    FUsage: TJSONResource;
+    FLanguages: TArray<TAudioTranscriptionLanguage>;
+    FLogprobs: TArray<TAudioTranscriptionLogprob>;
     FLanguage: string;
-    FDuration: string;
+    FDuration: Double;
     FWords: TArray<TAudioTranscriptionWord>;
     FSegments: TArray<TAudioTranscriptionSegment>;
   public
@@ -250,7 +287,7 @@ type
     /// <summary>
     /// The duration of the input audio.
     /// </summary>
-    property Duration: string read FDuration write FDuration;
+    property Duration: Double read FDuration write FDuration;
     /// <summary>
     /// Extracted words and their corresponding timestamps.
     /// </summary>
@@ -260,17 +297,57 @@ type
     /// </summary>
     property Segments: TArray<TAudioTranscriptionSegment> read FSegments write FSegments;
     destructor Destroy; override;
+    procedure LoadJSON(const Text: string); override;
+    property Usage: TJSONResource read FUsage;
+    property Languages: TArray<TAudioTranscriptionLanguage> read FLanguages;
+    property Logprobs: TArray<TAudioTranscriptionLogprob> read FLogprobs;
   end;
 
   /// <summary>
   /// Learn how to turn audio into text or text into audio.
   /// </summary>
+  TVoicePromptParams = class(TJSONParam)
+  public
+    constructor Create; override;
+    function Name(const Value: string): TVoicePromptParams;
+    function Prompt(const Value: string): TVoicePromptParams;
+    function Model(const Value: string): TVoicePromptParams;
+    function ScriptHint(const Value: string): TVoicePromptParams;
+  end;
+
+  TVoiceCreateParams = class(TMultipartFormData)
+  public
+    constructor Create; reintroduce;
+    function Name(const Value: string): TVoiceCreateParams;
+    function Consent(const Value: string): TVoiceCreateParams;
+    function AudioSample(const FileName: string): TVoiceCreateParams; overload;
+    function AudioSample(Stream: TStream; const FileName: string): TVoiceCreateParams; overload;
+  end;
+
+  TVoiceConsentParams = class(TMultipartFormData)
+  public
+    constructor Create; reintroduce;
+    function Name(const Value: string): TVoiceConsentParams;
+    function Language(const Value: string): TVoiceConsentParams;
+    function Recording(const FileName: string): TVoiceConsentParams; overload;
+    function Recording(Stream: TStream; const FileName: string): TVoiceConsentParams; overload;
+  end;
+
   TAudioRoute = class(TOpenAIAPIRoute)
   public
+    function CreateVoice(ParamProc: TProc<TVoiceCreateParams>): TJSONResource;
+    function CreateVoiceFromPrompt(ParamProc: TProc<TVoicePromptParams>): TJSONResource;
+    function CreateVoiceConsent(ParamProc: TProc<TVoiceConsentParams>): TJSONResource;
+    function ListVoiceConsents(ParamProc: TProc<TListParams> = nil): TJSONResource;
+    function RetrieveVoiceConsent(const ConsentId: string): TJSONResource;
+    function ModifyVoiceConsent(const ConsentId: string; ParamProc: TProc<TJSONParam>): TJSONResource;
+    function DeleteVoiceConsent(const ConsentId: string): TJSONResource;
     /// <summary>
     /// Transcribes audio into the input language.
     /// </summary>
     function CreateTranscription(ParamProc: TProc<TAudioTranscription>): TAudioTranscriptionObject;
+    function CreateTranscriptionStream(ParamProc: TProc<TAudioTranscription>; Event: TSSEEvent): Boolean;
+    function CreateSpeechStream(ParamProc: TProc<TAudioSpeechParams>; Event: TSSEEvent): Boolean;
     /// <summary>
     /// Translates audio into into English.
     /// </summary>
@@ -282,6 +359,140 @@ type
   end;
 
 implementation
+
+uses
+  REST.Json, System.Generics.Collections;
+
+procedure TAudioText.LoadJSON(const Text: string);
+var
+  Params: TJSONParam;
+begin
+  if Text.TrimLeft.StartsWith('{') then
+    inherited LoadJSON(Text)
+  else
+  begin
+    Params := TJSONParam.Create;
+    try
+      Params.Add('text', Text);
+      inherited LoadJSON(Params.ToJsonString);
+    finally
+      Params.Free;
+    end;
+  end;
+  FText := StringValue('text');
+end;
+
+procedure TAudioTranscriptionObject.LoadJSON(const Text: string);
+var
+  V, Entry: TJSONValue;
+  I: Integer;
+  Segment: TAudioTranscriptionSegment;
+  Params: TJSONParam;
+  OriginalId: string;
+begin
+  for var Word in FWords do
+    Word.Free;
+  for Segment in FSegments do
+    Segment.Free;
+  for var Language in FLanguages do
+    Language.Free;
+  for var Logprob in FLogprobs do
+    Logprob.Free;
+  FWords := nil;
+  FSegments := nil;
+  FLanguages := nil;
+  FLogprobs := nil;
+  FreeAndNil(FUsage);
+  inherited;
+  FLanguage := StringValue('language');
+  FDuration := JSON.GetValue<Double>('duration', 0);
+  V := Value('usage');
+  if V is TJSONObject then
+  begin
+    FUsage := TJSONResource.Create;
+    FUsage.LoadJSON(V.ToJSON);
+  end;
+  V := Value('words');
+  if V is TJSONArray then
+  begin
+    SetLength(FWords, TJSONArray(V).Count);
+    for I := 0 to High(FWords) do
+      FWords[I] := TJson.JsonToObject<TAudioTranscriptionWord>(TJSONArray(V).Items[I].ToJSON);
+  end;
+  V := Value('languages');
+  if V is TJSONArray then
+  begin
+    SetLength(FLanguages, TJSONArray(V).Count);
+    for I := 0 to High(FLanguages) do
+      FLanguages[I] := TJson.JsonToObject<TAudioTranscriptionLanguage>(TJSONArray(V).Items[I].ToJSON);
+  end;
+  V := Value('logprobs');
+  if V is TJSONArray then
+  begin
+    SetLength(FLogprobs, TJSONArray(V).Count);
+    for I := 0 to High(FLogprobs) do
+      FLogprobs[I] := TJson.JsonToObject<TAudioTranscriptionLogprob>(TJSONArray(V).Items[I].ToJSON);
+  end;
+  V := Value('segments');
+  if V is TJSONArray then
+  begin
+    SetLength(FSegments, TJSONArray(V).Count);
+    for I := 0 to High(FSegments) do
+    begin
+      Entry := TJSONArray(V).Items[I];
+      if not (Entry is TJSONObject) then
+        raise EConvertError.Create('Invalid transcription segment');
+      OriginalId := '';
+      if Entry.FindValue('id') <> nil then
+        OriginalId := Entry.FindValue('id').Value;
+      Params := TJSONParam.Create;
+      try
+        Params.JSON := Entry.Clone as TJSONObject;
+        Params.Add('id', StrToInt64Def(OriginalId, 0));
+        Segment := TJson.JsonToObject<TAudioTranscriptionSegment>(Params.ToJsonString);
+        FSegments[I] := Segment;
+        Segment.FSegmentId := OriginalId;
+      finally
+        Params.Free;
+      end;
+    end;
+  end;
+end;
+
+function TAudioTranscription.Languages(const Value: TArray<string>): TAudioTranscription;
+begin
+  for var Language in Value do
+    AddField('languages[]', Language);
+  Result := Self;
+end;
+
+function TAudioSpeechParams.Voice(const Value: TJSONParam): TAudioSpeechParams;
+begin
+  Result := TAudioSpeechParams(Add('voice', Value));
+end;
+
+function TAudioRoute.CreateTranscriptionStream(ParamProc: TProc<TAudioTranscription>; Event: TSSEEvent): Boolean;
+begin
+  Result := API.PostFormStream<TAudioTranscription>('audio/transcriptions',
+    procedure(Params: TAudioTranscription)
+    begin
+      if Assigned(ParamProc) then
+        ParamProc(Params);
+      Params.Streaming(True);
+    end, Event);
+end;
+
+function TAudioRoute.CreateSpeechStream(ParamProc: TProc<TAudioSpeechParams>; Event: TSSEEvent): Boolean;
+begin
+  Result := API.RequestStream<TAudioSpeechParams>('POST', 'audio/speech',
+    procedure(Params: TAudioSpeechParams)
+    begin
+      if Assigned(ParamProc) then
+        ParamProc(Params);
+      Params.StreamFormat('sse');
+    end, Event);
+end;
+
 
 { TAudioRoute }
 
@@ -311,7 +522,7 @@ end;
 constructor TAudioTranscription.Create;
 begin
   inherited Create(True);
-  Model('whisper-1');
+  Model('gpt-transcribe');
 end;
 
 function TAudioTranscription.&File(const Stream: TStream; const FileName: TFileName): TAudioTranscription;
@@ -332,7 +543,7 @@ end;
 
 function TAudioTranscription.Temperature(const Value: Single): TAudioTranscription;
 begin
-  AddField('temperature', FormatFloat('0,0', Value));
+  AddField('temperature', FloatToStr(Value, TFormatSettings.Invariant));
   Result := Self;
 end;
 
@@ -390,7 +601,7 @@ end;
 
 function TAudioTranslation.Temperature(const Value: Single): TAudioTranslation;
 begin
-  AddField('temperature', FormatFloat('0,0', Value));
+  AddField('temperature', FloatToStr(Value, TFormatSettings.Invariant));
   Result := Self;
 end;
 
@@ -433,6 +644,8 @@ begin
       Result := 'verbose_json';
     TAudioResponseFormat.Vtt:
       Result := 'vtt';
+    TAudioResponseFormat.DiarizedJson:
+      Result := 'diarized_json';
   end;
 end;
 
@@ -441,7 +654,7 @@ end;
 constructor TAudioSpeechParams.Create;
 begin
   inherited;
-  Model('tts-1');
+  Model('gpt-4o-mini-tts');
   Voice('alloy');
 end;
 
@@ -504,11 +717,208 @@ var
   AWord: TAudioTranscriptionWord;
   ASegment: TAudioTranscriptionSegment;
 begin
+  FUsage.Free;
+  for var Language in FLanguages do
+    Language.Free;
+  for var Logprob in FLogprobs do
+    Logprob.Free;
   for AWord in FWords do
     AWord.Free;
   for ASegment in FSegments do
     ASegment.Free;
   inherited;
+end;
+
+function TAudioTranscription.Streaming(const Value: Boolean): TAudioTranscription;
+begin
+  AddField('stream', BoolToStr(Value, True).ToLower);
+  Result := Self;
+end;
+
+function TAudioTranscription.ChunkingStrategy(const Value: TJSONParam): TAudioTranscription;
+begin
+  AddField('chunking_strategy', Value.ToJsonString);
+  Result := Self;
+end;
+
+function TAudioTranscription.ChunkingStrategy(const Value: string): TAudioTranscription;
+begin
+  AddField('chunking_strategy', Value);
+  Result := Self;
+end;
+
+function TAudioTranscription.Include(const Value: TArray<string>): TAudioTranscription;
+var
+  Item: string;
+begin
+  for Item in Value do
+    AddField('include[]', Item);
+  Result := Self;
+end;
+
+function TAudioTranscription.Keywords(const Value: TArray<string>): TAudioTranscription;
+var
+  Item: string;
+begin
+  for Item in Value do
+    AddField('keywords[]', Item);
+  Result := Self;
+end;
+
+function TAudioTranscription.KnownSpeakerNames(const Value: TArray<string>): TAudioTranscription;
+var
+  Item: string;
+begin
+  for Item in Value do
+    AddField('known_speaker_names[]', Item);
+  Result := Self;
+end;
+
+function TAudioTranscription.KnownSpeakerReferences(const Value: TArray<string>): TAudioTranscription;
+var
+  Item: string;
+begin
+  for Item in Value do
+    AddField('known_speaker_references[]', Item);
+  Result := Self;
+end;
+
+function TAudioSpeechParams.Instructions(const Value: string): TAudioSpeechParams;
+begin
+  Result := TAudioSpeechParams(Add('instructions', Value));
+end;
+
+function TAudioSpeechParams.StreamFormat(const Value: string): TAudioSpeechParams;
+begin
+  Result := TAudioSpeechParams(Add('stream_format', Value));
+end;
+
+constructor TVoicePromptParams.Create;
+begin
+  inherited;
+  Add('type', 'prompt');
+end;
+
+constructor TVoiceCreateParams.Create;
+begin
+  inherited Create(True);
+  AddField('type', 'audio_sample');
+end;
+
+constructor TVoiceConsentParams.Create;
+begin
+  inherited Create(True);
+end;
+
+function TVoicePromptParams.Name(const Value: string): TVoicePromptParams;
+begin
+  Result := TVoicePromptParams(Add('name', Value));
+end;
+
+function TVoicePromptParams.Prompt(const Value: string): TVoicePromptParams;
+begin
+  Result := TVoicePromptParams(Add('prompt', Value));
+end;
+
+function TVoicePromptParams.Model(const Value: string): TVoicePromptParams;
+begin
+  Result := TVoicePromptParams(Add('model', Value));
+end;
+
+function TVoicePromptParams.ScriptHint(const Value: string): TVoicePromptParams;
+begin
+  Result := TVoicePromptParams(Add('script_hint', Value));
+end;
+
+function TVoiceCreateParams.Name(const Value: string): TVoiceCreateParams;
+begin
+  AddField('name', Value);
+  Result := Self;
+end;
+
+function TVoiceCreateParams.Consent(const Value: string): TVoiceCreateParams;
+begin
+  AddField('consent', Value);
+  Result := Self;
+end;
+
+function TVoiceConsentParams.Name(const Value: string): TVoiceConsentParams;
+begin
+  AddField('name', Value);
+  Result := Self;
+end;
+
+function TVoiceConsentParams.Language(const Value: string): TVoiceConsentParams;
+begin
+  AddField('language', Value);
+  Result := Self;
+end;
+
+function TVoiceCreateParams.AudioSample(const FileName: string): TVoiceCreateParams;
+begin
+  AddFile('audio_sample', FileName);
+  Result := Self;
+end;
+
+function TVoiceCreateParams.AudioSample(Stream: TStream; const FileName: string): TVoiceCreateParams;
+begin
+  {$IF CompilerVersion <= 35}
+  AddStream('audio_sample', Stream, FileName);
+  {$ELSE}
+  AddStream('audio_sample', Stream, False, FileName);
+  {$ENDIF}
+  Result := Self;
+end;
+
+function TVoiceConsentParams.Recording(const FileName: string): TVoiceConsentParams;
+begin
+  AddFile('recording', FileName);
+  Result := Self;
+end;
+
+function TVoiceConsentParams.Recording(Stream: TStream; const FileName: string): TVoiceConsentParams;
+begin
+  {$IF CompilerVersion <= 35}
+  AddStream('recording', Stream, FileName);
+  {$ELSE}
+  AddStream('recording', Stream, False, FileName);
+  {$ENDIF}
+  Result := Self;
+end;
+
+function TAudioRoute.CreateVoice(ParamProc: TProc<TVoiceCreateParams>): TJSONResource;
+begin
+  Result := API.PostForm<TJSONResource, TVoiceCreateParams>('audio/voices', ParamProc);
+end;
+
+function TAudioRoute.CreateVoiceFromPrompt(ParamProc: TProc<TVoicePromptParams>): TJSONResource;
+begin
+  Result := API.Request<TJSONResource, TVoicePromptParams>('POST', 'audio/voices', ParamProc);
+end;
+
+function TAudioRoute.CreateVoiceConsent(ParamProc: TProc<TVoiceConsentParams>): TJSONResource;
+begin
+  Result := API.PostForm<TJSONResource, TVoiceConsentParams>('audio/voice_consents', ParamProc);
+end;
+
+function TAudioRoute.ListVoiceConsents(ParamProc: TProc<TListParams>): TJSONResource;
+begin
+  Result := API.Get<TJSONResource, TListParams>('audio/voice_consents', ParamProc);
+end;
+
+function TAudioRoute.RetrieveVoiceConsent(const ConsentId: string): TJSONResource;
+begin
+  Result := API.Get<TJSONResource>('audio/voice_consents/' + TOpenAIAPI.EncodePath(ConsentId));
+end;
+
+function TAudioRoute.ModifyVoiceConsent(const ConsentId: string; ParamProc: TProc<TJSONParam>): TJSONResource;
+begin
+  Result := API.Request<TJSONResource, TJSONParam>('POST', 'audio/voice_consents/' + TOpenAIAPI.EncodePath(ConsentId), ParamProc);
+end;
+
+function TAudioRoute.DeleteVoiceConsent(const ConsentId: string): TJSONResource;
+begin
+  Result := API.Delete<TJSONResource>('audio/voice_consents/' + TOpenAIAPI.EncodePath(ConsentId));
 end;
 
 end.

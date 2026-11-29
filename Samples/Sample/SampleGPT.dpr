@@ -102,6 +102,22 @@ begin
   print(response.Choices[0].Message.Content);
 end;
 
+procedure EqingTech;
+begin
+  var client := TOpenAI.Create(
+      'https://chat.eqing.tech/api/openai', '');
+  client.API.DisableTokenCheck := True;
+  var response := client.Chat.Create(
+    procedure(Params: TChatParams)
+    begin
+      Params.Model('gpt-5-free');
+      Params.Messages([
+          TChatMessageUser.Create.Content('Write a one-sentence story about numbers.')
+          ]);
+    end);
+  print(response.Choices[0].Message.Content);
+end;
+
 begin
   try
     //OpenAI;
@@ -110,6 +126,7 @@ begin
     //Qwen;
     //DeepSeek;
     //GigaChat;
+    EqingTech;
   except
     on E: Exception do
       Writeln(E.Message);

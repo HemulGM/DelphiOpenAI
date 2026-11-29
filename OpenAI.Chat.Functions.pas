@@ -3,7 +3,7 @@
 interface
 
 uses
-  System.JSON;
+  System.JSON, OpenAI.API.Params;
 
 type
   IChatFunction = interface
@@ -100,18 +100,25 @@ begin
 end;
 
 class function TChatFunction.ToJson(Value: IChatFunction): TJSONObject;
+var
+  Params: TJSONParam;
+  Schema: TJSONValue;
 begin
-  Result := TJSONObject.Create;
+  Params := TJSONParam.Create;
   try
-    Result.AddPair('name', Value.GetName);
-    Result.AddPair('description', Value.GetDescription);
-    Result.AddPair('parameters', TJSONObject.ParseJSONValue(Value.GetParameters));
-  except
-    on E: Exception do
+    Params.Add('name', Value.GetName);
+    Params.Add('description', Value.GetDescription);
+    Schema := TJSONObject.ParseJSONValue(Value.GetParameters);
+    if not (Schema is TJSONObject) then
     begin
-      Result.Free;
-      raise;
+      Schema.Free;
+      raise EConvertError.Create('Function parameters must be a JSON schema object');
     end;
+    Params.Add('parameters', Schema);
+    Params.Add('strict', Value.GetStrict);
+    Result := TJSONObject(Params.JSON.Clone);
+  finally
+    Params.Free;
   end;
 end;
 

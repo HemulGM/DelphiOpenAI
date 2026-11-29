@@ -23,18 +23,25 @@ type
     constructor Create; virtual;
     destructor Destroy; override;
     function Add(const Key: string; const Value: string): TJSONParam; overload; virtual;
+    function Add(const Key: string; const Value: Int64): TJSONParam; overload; virtual;
+    function AddNull(const Key: string): TJSONParam;
+    /// Copies the nested object, then releases the supplied builder.
+    function AddOwned(const Key: string; Value: TJSONParam): TJSONParam;
     function Add(const Key: string; const Value: Integer): TJSONParam; overload; virtual;
     function Add(const Key: string; const Value: Extended): TJSONParam; overload; virtual;
     function Add(const Key: string; const Value: Boolean): TJSONParam; overload; virtual;
     function Add(const Key: string; const Value: TDateTime; Format: string): TJSONParam; overload; virtual;
     function Add(const Key: string; const Value: TJSONValue): TJSONParam; overload; virtual;
+    /// Clones Value. Caller retains ownership of the builder.
     function Add(const Key: string; const Value: TJSONParam): TJSONParam; overload; virtual;
     function Add(const Key: string; Value: TArray<string>): TJSONParam; overload; virtual;
     function Add(const Key: string; Value: TArray<Integer>): TJSONParam; overload; virtual;
     function Add(const Key: string; Value: TArray<TArray<Integer>>): TJSONParam; overload; virtual;
     function Add(const Key: string; Value: TArray<Extended>): TJSONParam; overload; virtual;
     function Add(const Key: string; Value: TArray<TJSONValue>): TJSONParam; overload; virtual;
+    /// Consumes all builders on success; callers retain them when insertion fails.
     function Add(const Key: string; Value: TArray<TJSONParam>): TJSONParam; overload; virtual;
+    function DetachJSON: TJSONObject;
     function GetOrCreateObject(const Name: string): TJSONObject;
     function GetOrCreate<T: TJSONValue, constructor>(const Name: string): T;
     procedure Delete(const Key: string); virtual;
@@ -56,32 +63,44 @@ implementation
 uses
   System.DateUtils;
 
+function JSONContains(Root, Value: TJSONValue): Boolean;
+begin
+  if Root = Value then
+    Exit(True);
+  if Root is TJSONObject then
+    for var Pair in TJSONObject(Root) do
+      if JSONContains(Pair.JsonValue, Value) then
+        Exit(True);
+  if Root is TJSONArray then
+    for var Item in TJSONArray(Root) do
+      if JSONContains(Item, Value) then
+        Exit(True);
+  Result := False;
+end;
+
+function JSONOverlaps(Left, Right: TJSONValue): Boolean;
+begin
+  if (Left = nil) or (Right = nil) then
+    Exit(False);
+  if JSONContains(Left, Right) then
+    Exit(True);
+  if Right is TJSONObject then
+    for var Pair in TJSONObject(Right) do
+      if JSONOverlaps(Left, Pair.JsonValue) then
+        Exit(True);
+  if Right is TJSONArray then
+    for var Item in TJSONArray(Right) do
+      if JSONOverlaps(Left, Item) then
+        Exit(True);
+  Result := False;
+end;
+
 { TJSONInterceptorStringToString }
 
 constructor TJSONInterceptorStringToString.Create;
 begin
   ConverterType := ctString;
   ReverterType := rtString;
-end;
-
-{ Fetch }
-
-type
-  Fetch<T> = class
-    type
-      TFetchProc = reference to procedure(const Element: T);
-  public
-    class procedure All(const Items: TArray<T>; Proc: TFetchProc);
-  end;
-
-{ Fetch<T> }
-
-class procedure Fetch<T>.All(const Items: TArray<T>; Proc: TFetchProc);
-var
-  Item: T;
-begin
-  for Item in Items do
-    Proc(Item);
 end;
 
 { TJSONParam }
@@ -95,6 +114,12 @@ end;
 
 function TJSONParam.Add(const Key: string; const Value: TJSONValue): TJSONParam;
 begin
+  if Value = nil then
+    raise EArgumentNilException.Create('Value');
+  if FJSON.GetValue(Key) = Value then
+    Exit(Self);
+  if JSONOverlaps(FJSON, Value) then
+    raise EArgumentException.Create('JSON value already belongs to this builder; pass a clone');
   Delete(Key);
   FJSON.AddPair(Key, Value);
   Result := Self;
@@ -102,6 +127,8 @@ end;
 
 function TJSONParam.Add(const Key: string; const Value: TJSONParam): TJSONParam;
 begin
+  if (Value = nil) or (Value.JSON = nil) then
+    raise EArgumentNilException.Create('Value');
   Add(Key, TJSONValue(Value.JSON.Clone));
   Result := Self;
 end;
@@ -120,6 +147,27 @@ begin
   Result := Self;
 end;
 
+function TJSONParam.AddNull(const Key: string): TJSONParam;
+begin
+  Result := Add(Key, TJSONNull.Create);
+end;
+
+function TJSONParam.AddOwned(const Key: string; Value: TJSONParam): TJSONParam;
+begin
+  if Value = Self then
+    raise EArgumentException.Create('A builder cannot consume itself');
+  try
+    Result := Add(Key, Value);
+  finally
+    Value.Free;
+  end;
+end;
+
+function TJSONParam.Add(const Key: string; const Value: Int64): TJSONParam;
+begin
+  Result := Add(Key, TJSONNumber.Create(Value));
+end;
+
 function TJSONParam.Add(const Key: string; const Value: Integer): TJSONParam;
 begin
   Add(Key, TJSONNumber.Create(Value));
@@ -135,29 +183,57 @@ end;
 function TJSONParam.Add(const Key: string; Value: TArray<TJSONValue>): TJSONParam;
 var
   JArr: TJSONArray;
+  I, J: Integer;
 begin
+  for I := 0 to High(Value) do
+  begin
+    if Value[I] = nil then
+      raise EArgumentNilException.Create('Array value');
+    if JSONOverlaps(FJSON, Value[I]) then
+      raise EArgumentException.Create('JSON array value already belongs to this builder');
+    for J := 0 to I - 1 do
+      if JSONOverlaps(Value[I], Value[J]) then
+        raise EArgumentException.Create('JSON array values overlap ownership');
+  end;
   JArr := TJSONArray.Create;
-  Fetch<TJSONValue>.All(Value, JArr.AddElement);
-  Add(Key, JArr);
-  Result := Self;
+  try
+    for var Item in Value do
+      JArr.AddElement(Item);
+    Result := Add(Key, JArr);
+  except
+    JArr.Free;
+    raise;
+  end;
 end;
 
 function TJSONParam.Add(const Key: string; Value: TArray<TJSONParam>): TJSONParam;
 var
   JArr: TJSONArray;
   Item: TJSONParam;
+  I, J: Integer;
 begin
-  JArr := TJSONArray.Create;
-  for Item in Value do
-  try
-    JArr.AddElement(Item.JSON);
-    Item.JSON := nil;
-  finally
-    Item.Free;
+  // Transfer builder ownership only after successful insertion.
+  for I := 0 to High(Value) do
+  begin
+    if Value[I] = Self then
+      raise EArgumentException.Create('A builder array cannot consume its parent');
+    if (Value[I] = nil) or (Value[I].JSON = nil) then
+      raise EArgumentException.Create('Missing JSON array builder');
+    for J := 0 to I - 1 do
+      if Value[I] = Value[J] then
+        raise EArgumentException.Create('Duplicate owned JSON array builder');
   end;
-
-  Add(Key, JArr);
-  Result := Self;
+  JArr := TJSONArray.Create;
+  try
+    for Item in Value do
+      JArr.AddElement(Item.JSON.Clone as TJSONValue);
+    Result := Add(Key, JArr);
+  except
+    JArr.Free;
+    raise;
+  end;
+  for Item in Value do
+    Item.Free;
 end;
 
 function TJSONParam.Add(const Key: string; Value: TArray<TArray<Integer>>): TJSONParam;
@@ -254,6 +330,8 @@ function TJSONParam.GetOrCreate<T>(const Name: string): T;
 begin
   if not FJSON.TryGetValue<T>(Name, Result) then
   begin
+    if FJSON.GetValue(Name) <> nil then
+      raise EConvertError.CreateFmt('JSON field %s has an incompatible type', [Name]);
     Result := T.Create;
     FJSON.AddPair(Name, Result);
   end;
@@ -264,9 +342,21 @@ begin
   Result := GetOrCreate<TJSONObject>(Name);
 end;
 
+function TJSONParam.DetachJSON: TJSONObject;
+begin
+  Result := FJSON;
+  FJSON := nil;
+end;
+
 procedure TJSONParam.SetJSON(const Value: TJSONObject);
 begin
-  FJSON := Value;
+  if FJSON <> Value then
+  begin
+    if (Value <> nil) and JSONOverlaps(FJSON, Value) then
+      raise EArgumentException.Create('Cannot adopt a child of the current JSON object; pass a clone');
+    FJSON.Free;
+    FJSON := Value;
+  end;
 end;
 
 function TJSONParam.ToJsonString(FreeObject: Boolean): string;
@@ -278,7 +368,7 @@ end;
 
 function TJSONParam.ToStream: TStringStream;
 begin
-  Result := TStringStream.Create;
+  Result := TStringStream.Create('', TEncoding.UTF8);
   try
     Result.WriteString(ToJsonString);
     Result.Position := 0;
@@ -288,12 +378,37 @@ begin
   end;
 end;
 
+function QueryValue(Value: TJSONValue): string;
+begin
+  if Value is TJSONString then
+    Result := Value.Value
+  else
+    Result := Value.ToJSON;
+end;
+
 function TJSONParam.ToStringPairs: TArray<TPair<string, string>>;
+
+  procedure Append(const Name: string; Value: TJSONValue);
+  var
+    Pair: TJSONPair;
+    Item: TJSONValue;
+  begin
+    if Value is TJSONObject then
+      for Pair in TJSONObject(Value) do
+        Append(Name + '[' + Pair.JsonString.Value + ']', Pair.JsonValue)
+    else if Value is TJSONArray then
+      for Item in TJSONArray(Value) do
+        Append(Name + '[]', Item)
+    else if not (Value is TJSONNull) then
+      Result := Result + [TPair<string, string>.Create(Name, QueryValue(Value))];
+  end;
+
 var
   Pair: TJSONPair;
 begin
+  Result := nil;
   for Pair in FJSON do
-    Result := Result + [TPair<string, string>.Create(Pair.JsonString.Value, Pair.JsonValue.AsType<string>)];
+    Append(Pair.JsonString.Value, Pair.JsonValue);
 end;
 
 end.

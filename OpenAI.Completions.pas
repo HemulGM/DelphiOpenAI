@@ -172,7 +172,7 @@ type
 implementation
 
 uses
-  REST.Json, System.Net.HttpClient;
+  REST.Json, System.Net.HttpClient, OpenAI.Streams;
 
 { TCompletionsRoute }
 
@@ -182,55 +182,30 @@ begin
 end;
 
 function TCompletionsRoute.CreateStream(ParamProc: TProc<TCompletionParams>; Event: TCompletionEvent): Boolean;
-var
-  Response: TStringStream;
-  RetPos: Integer;
 begin
-  Response := TStringStream.Create('', TEncoding.UTF8);
-  try
-    RetPos := 0;
-    Result := API.Post<TCompletionParams>('completions', ParamProc, Response,
-      TReceiveDataCallback(procedure(const Sender: TObject; AContentLength: Int64; AReadCount: Int64; var AAbort: Boolean)
-      var
-        IsDone: Boolean;
-        Data: string;
-        Completions: TCompletions;
-        TextBuffer: string;
-        Line: string;
-        Ret: Integer;
-      begin
-        TextBuffer := Response.DataString;
-        repeat
-          Ret := TextBuffer.IndexOf(#10, RetPos);
-          if Ret >= 0 then
-          begin
-            Line := TextBuffer.Substring(RetPos, Ret - RetPos);
-            RetPos := Ret + 1;
-            if Line.IsEmpty or (Line.StartsWith(#10)) then
-              Continue;
-            Completions := nil;
-            Data := Line.Replace('data: ', '').Trim([' ', #13, #10]);
-            IsDone := Data = '[DONE]';
-            if not IsDone then
-            begin
-              try
-                Completions := TJson.JsonToObject<TCompletions>(Data);
-              except
-                Completions := nil;
-              end;
-            end;
-            try
-              Event(Completions, IsDone, AAbort);
-            finally
-              if Assigned(Completions) then
-                Completions.Free;
-            end;
-          end;
-        until Ret < 0;
-      end));
-  finally
-    Response.Free;
-  end;
+  Result := API.RequestStream<TCompletionParams>('POST', 'completions',
+    procedure(Params: TCompletionParams)
+    begin
+      if Assigned(ParamProc) then
+        ParamProc(Params);
+      Params.Stream(True);
+    end,
+    procedure(const Message: TSSEMessage; var Cancel: Boolean)
+    var
+      Completion: TCompletions;
+      IsDone: Boolean;
+    begin
+      IsDone := Message.Data = '[DONE]';
+      Completion := nil;
+      if not IsDone then
+        Completion := TJson.JsonToObject<TCompletions>(Message.Data);
+      try
+        if Assigned(Event) then
+          Event(Completion, IsDone, Cancel);
+      finally
+        Completion.Free;
+      end;
+    end);
 end;
 
 { TCompletions }
@@ -257,8 +232,6 @@ end;
 constructor TCompletionParams.Create;
 begin
   inherited;
-  Model('text-davinci-003');
-  Temperature(0);
 end;
 
 function TCompletionParams.Echo(const Value: Boolean): TCompletionParams;

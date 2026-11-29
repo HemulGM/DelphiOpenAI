@@ -2,7 +2,7 @@
     <PropertyGroup>
         <ProjectGuid>{AEF0734F-C1E6-4A7A-BC68-D170EF3FE99F}</ProjectGuid>
         <MainSource>OpenAIPackage.dpk</MainSource>
-        <ProjectVersion>20.3</ProjectVersion>
+        <ProjectVersion>20.4</ProjectVersion>
         <FrameworkType>None</FrameworkType>
         <Base>True</Base>
         <Config Condition="'$(Config)'==''">Debug</Config>
@@ -170,6 +170,21 @@
         <DCCReference Include="rtl.dcp"/>
         <DCCReference Include="RESTComponents.dcp"/>
         <DCCReference Include="OpenAI.pas"/>
+        <DCCReference Include="OpenAI.Agents.pas"/>
+        <DCCReference Include="OpenAI.Live.pas"/>
+        <DCCReference Include="OpenAI.JSON.pas"/>
+        <DCCReference Include="OpenAI.Streams.pas"/>
+        <DCCReference Include="OpenAI.WebSocket.pas"/>
+        <DCCReference Include="OpenAI.Responses.pas"/>
+        <DCCReference Include="OpenAI.Conversations.pas"/>
+        <DCCReference Include="OpenAI.Batches.pas"/>
+        <DCCReference Include="OpenAI.VectorStores.pas"/>
+        <DCCReference Include="OpenAI.Uploads.pas"/>
+        <DCCReference Include="OpenAI.Containers.pas"/>
+        <DCCReference Include="OpenAI.Skills.pas"/>
+        <DCCReference Include="OpenAI.Administration.pas"/>
+        <DCCReference Include="OpenAI.Webhooks.pas"/>
+        <DCCReference Include="OpenAI.Realtime.pas"/>
         <DCCReference Include="OpenAI.Types.pas"/>
         <DCCReference Include="OpenAI.API.pas"/>
         <DCCReference Include="OpenAI.API.Params.pas"/>
@@ -832,6 +847,9 @@
                     <Platform Name="Win64x">
                         <Operation>1</Operation>
                     </Platform>
+                    <Platform Name="WinARM64EC">
+                        <Operation>1</Operation>
+                    </Platform>
                 </DeployClass>
                 <DeployClass Name="ProjectiOSDeviceDebug">
                     <Platform Name="iOSDevice32">
@@ -870,6 +888,10 @@
                         <RemoteDir>Assets</RemoteDir>
                         <Operation>1</Operation>
                     </Platform>
+                    <Platform Name="WinARM64EC">
+                        <RemoteDir>Assets</RemoteDir>
+                        <Operation>1</Operation>
+                    </Platform>
                 </DeployClass>
                 <DeployClass Name="UWP_DelphiLogo44">
                     <Platform Name="Win32">
@@ -877,6 +899,10 @@
                         <Operation>1</Operation>
                     </Platform>
                     <Platform Name="Win64">
+                        <RemoteDir>Assets</RemoteDir>
+                        <Operation>1</Operation>
+                    </Platform>
+                    <Platform Name="WinARM64EC">
                         <RemoteDir>Assets</RemoteDir>
                         <Operation>1</Operation>
                     </Platform>
@@ -1094,6 +1120,7 @@
                 <ProjectRoot Platform="Win32" Name="$(PROJECTNAME)"/>
                 <ProjectRoot Platform="Win64" Name="$(PROJECTNAME)"/>
                 <ProjectRoot Platform="Win64x" Name="$(PROJECTNAME)"/>
+                <ProjectRoot Platform="WinARM64EC" Name="$(PROJECTNAME)"/>
             </Deployment>
             <Platforms>
                 <Platform value="Android">False</Platform>

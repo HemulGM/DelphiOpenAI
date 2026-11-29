@@ -138,22 +138,25 @@ end;
 
 procedure TChatHistory.Notify(const Item: TChatMessageBuild; Action: TCollectionNotification);
 var
-  LastItem: TChatMessageBuild;
-  NeedLen: Int64;
+  First, Next, I: Integer;
 begin
   inherited;
-  if FAutoTrim and (Action = TCollectionNotification.cnAdded) then
+  if not FAutoTrim or (Action <> TCollectionNotification.cnAdded) then
+    Exit;
+  while TextLength + FMaxTokensForQuery > FMaxTokensOfModel do
   begin
-    while TextLength + FMaxTokensForQuery > FMaxTokensOfModel do
-      if Count = 1 then
-      begin
-        LastItem := Items[0];
-        NeedLen := LastItem.Content.Length - FMaxTokensForQuery;
-        LastItem.Content := LastItem.Content.Substring(LastItem.Content.Length - NeedLen, NeedLen);
-        Items[0] := LastItem;
-      end
-      else
-        Delete(0);
+    First := 0;
+    while (First < Count) and (Items[First].Role in [TMessageRole.System, TMessageRole.Developer]) do
+      Inc(First);
+    Next := First + 1;
+    while (Next < Count) and (Items[Next].Role <> TMessageRole.User) do
+      Inc(Next);
+    // Keep the latest turn whole, including assistant calls and all tool results.
+    // A single oversized turn is the caller's responsibility; never loop or truncate it.
+    if Next >= Count then
+      Break;
+    for I := Next - 1 downto First do
+      Delete(I);
   end;
 end;
 
@@ -185,19 +188,24 @@ function TChatHistory.TextLength: Int64;
 var
   ItemTokenCount: Int64;
   Item: TChatMessageBuild;
+  Text: string;
 begin
   Result := 0;
-  if Assigned(FOnCalcContentTokens) then
-    for Item in Self do
-    begin
-      ItemTokenCount := 0;
-      FOnCalcContentTokens(Self, Item.Content, ItemTokenCount);
-      Inc(Result, ItemTokenCount);
-    end
-  else
+  for Item in Self do
   begin
-    for Item in Self do
-      Inc(Result, Item.Content.Length);
+    if (Item.Content = 'null') and ((Length(Item.ToolCalls) > 0) or (Item.FunctionCall.Name <> '')) then
+      Text := ''
+    else
+      Text := Item.Content;
+    Text := Text + Item.Refusal + Item.FunctionCall.Name + Item.FunctionCall.Arguments;
+    for var Part in Item.Contents do
+      Text := Text + Part.Text;
+    for var Call in Item.ToolCalls do
+      Text := Text + Call.&Function.Name + Call.&Function.Arguments + Call.CustomName + Call.CustomInput;
+    ItemTokenCount := Length(Text);
+    if Assigned(FOnCalcContentTokens) then
+      FOnCalcContentTokens(Self, Text, ItemTokenCount);
+    Inc(Result, ItemTokenCount);
   end;
 end;
 

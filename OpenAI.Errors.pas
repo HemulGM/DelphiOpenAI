@@ -9,11 +9,13 @@ type
     FType: string;
     FParam: string;
     FCode: Int64;
+    FErrorCode: string;
   public
     property Message: string read FMessage write FMessage;
     property &Type: string read FType write FType;
     property Param: string read FParam write FParam;
     property Code: Int64 read FCode write FCode;
+    property ErrorCode: string read FErrorCode write FErrorCode;
   end;
 
   TErrorResponse = class

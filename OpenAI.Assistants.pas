@@ -103,7 +103,7 @@ type
   /// </summary>
   TAssistantResponseJsonSchema = class(TAssistantResponseFormat)
   private
-    FJsonSchema: TJSONObject;
+    FJsonSchema: TJSONParam;
   public
     constructor Create; override;
     /// <summary>
@@ -124,6 +124,7 @@ type
     /// Only a subset of JSON Schema is supported when strict is true. To learn more, read the Structured Outputs guide.
     /// </summary>
     function strict(const Value: Boolean = True): TAssistantResponseJsonSchema;
+    destructor Destroy; override;
   end;
 
   TAssistantParams = class(TJSONParam)
@@ -339,7 +340,7 @@ type
     /// <summary>
     /// Create an assistant with a model and instructions.
     /// </summary>
-    function Create(ParamProc: TProc<TAssistantParams>): TAssistant;
+    function Create(ParamProc: TProc<TAssistantParams>): TAssistant; deprecated 'Use Responses and Conversations';
     /// <summary>
     /// Retrieves an assistant.
     /// </summary>
@@ -385,7 +386,7 @@ end;
 
 function TAssistantsRoute.Delete(const AssistantId: string): TDeletionStatus;
 begin
-  Result := API.Delete<TDeletionStatus>('assistants/' + AssistantId);
+  Result := API.Delete<TDeletionStatus>('assistants/' + TOpenAIAPI.EncodePath(AssistantId));
 end;
 
 function TAssistantsRoute.List(ParamProc: TProc<TAssistantListParams>): TAssistants;
@@ -400,7 +401,7 @@ end;
 
 function TAssistantsRoute.Retrieve(const AssistantId: string): TAssistant;
 begin
-  Result := API.Get<TAssistant>('assistants/' + AssistantId);
+  Result := API.Get<TAssistant>('assistants/' + TOpenAIAPI.EncodePath(AssistantId));
 end;
 
 { TAssistantParams }
@@ -587,39 +588,45 @@ end;
 
 { TAssistantResponseJsonSchema }
 
+destructor TAssistantResponseJsonSchema.Destroy;
+begin
+  FJsonSchema.Free;
+  inherited;
+end;
+
 constructor TAssistantResponseJsonSchema.Create;
 begin
   inherited;
   FormatType('json_schema');
-  FJsonSchema := TJSONObject.Create;
+  FJsonSchema := TJSONParam.Create;
   Add('json_schema', FJsonSchema);
 end;
 
 function TAssistantResponseJsonSchema.Description(const Value: string): TAssistantResponseJsonSchema;
 begin
-  FJsonSchema.AddPair('description', Value);
+  FJsonSchema.Add('description', Value);
+  Add('json_schema', FJsonSchema);
   Result := TAssistantResponseJsonSchema(Self);
 end;
 
 function TAssistantResponseJsonSchema.Name(const Value: string): TAssistantResponseJsonSchema;
 begin
-  FJsonSchema.AddPair('name', Value);
+  FJsonSchema.Add('name', Value);
+  Add('json_schema', FJsonSchema);
   Result := TAssistantResponseJsonSchema(Self);
 end;
 
 function TAssistantResponseJsonSchema.Schema(const Value: TJSONObject): TAssistantResponseJsonSchema;
 begin
-  FJsonSchema.AddPair('schema', Value);
+  FJsonSchema.Add('schema', Value);
+  Add('json_schema', FJsonSchema);
   Result := TAssistantResponseJsonSchema(Self);
 end;
 
 function TAssistantResponseJsonSchema.strict(const Value: Boolean): TAssistantResponseJsonSchema;
 begin
-  {$IF RTLVersion < 35.0}
-  FJsonSchema.AddPair('strict', TJSONBool.Create(Value));
-  {$ELSE}
-  FJsonSchema.AddPair('strict', Value);
-  {$ENDIF}
+  FJsonSchema.Add('strict', Value);
+  Add('json_schema', FJsonSchema);
   Result := TAssistantResponseJsonSchema(Self);
 end;
 

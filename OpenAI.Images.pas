@@ -4,7 +4,7 @@ interface
 
 uses
   System.Classes, System.SysUtils, System.Net.Mime, OpenAI.API.Params,
-  OpenAI.API;
+  OpenAI.API, OpenAI.Streams, OpenAI.JSON;
 
 {$SCOPEDENUMS ON}
 
@@ -23,13 +23,20 @@ type
   end;
 
   TImageCreateParams = class(TJSONParam)
+    constructor Create; override;
+    function Background(const Value: string): TImageCreateParams;
+    function OutputFormat(const Value: string): TImageCreateParams;
+    function OutputCompression(const Value: Integer): TImageCreateParams;
+    function Moderation(const Value: string): TImageCreateParams;
+    function Stream(const Value: Boolean): TImageCreateParams;
+    function PartialImages(const Value: Integer): TImageCreateParams;
     /// <summary>
     /// A text description of the desired image(s).
     /// The maximum length is 1000 characters for "dall-e-2" and 4000 characters for "dall-e-3".
     /// </summary>
     function Prompt(const Value: string): TImageCreateParams; overload;
     /// <summary>
-    /// The model to use for image generation.  Defaults to "dall-e-2".
+    /// The model to use for image generation.  Defaults to "gpt-image-2.5-flare".
     /// </summary>
     function Model(const Value: string): TImageCreateParams; overload;
     /// <summary>
@@ -107,16 +114,25 @@ type
   end;
 
   TImageEditParams = class(TMultipartFormData)
+    function Background(const Value: string): TImageEditParams;
+    function OutputFormat(const Value: string): TImageEditParams;
+    function OutputCompression(const Value: Integer): TImageEditParams;
+    function Moderation(const Value: string): TImageEditParams;
+    function Streaming(const Value: Boolean): TImageEditParams;
+    function PartialImages(const Value: Integer): TImageEditParams;
+    function Quality(const Value: string): TImageEditParams;
+    function InputFidelity(const Value: string): TImageEditParams;
     /// <summary>
-    /// The image to edit. Must be a valid PNG file, less than 4MB, and square.
+    /// The image to edit. Supported formats, sizes and limits depend on the model.
     /// If mask is not provided, image must have transparency, which will be used as the mask.
     /// </summary>
     function Image(const FileName: TFileName): TImageEditParams; overload;
     /// <summary>
-    /// The image to edit. Must be a valid PNG file, less than 4MB, and square.
+    /// The image to edit. Supported formats, sizes and limits depend on the model.
     /// If mask is not provided, image must have transparency, which will be used as the mask.
     /// </summary>
     function Image(const Stream: TStream; const FileName: TFileName): TImageEditParams; overload;
+    function Images(const FileNames: TArray<string>): TImageEditParams;
     /// <summary>
     /// An additional image whose fully transparent areas (e.g. where alpha is zero) indicate where image should be edited.
     /// Must be a valid PNG file, less than 4MB, and have the same dimensions as image.
@@ -128,7 +144,7 @@ type
     /// </summary>
     function Mask(const Stream: TStream; const FileName: TFileName): TImageEditParams; overload;
     /// <summary>
-    /// The model to use for image generation. Only "dall-e-2" is supported at this time.
+    /// The model to use for image generation. Choose a model that supports this endpoint.
     /// </summary>
     function Model(const Value: string): TImageEditParams; overload;
     /// <summary>
@@ -173,7 +189,7 @@ type
     /// </summary>
     function Image(const Stream: TStream; const FileName: TFileName): TImageVariationParams; overload;
     /// <summary>
-    /// The model to use for image generation. Only "dall-e-2" is supported at this time.
+    /// The model to use for image generation. Choose a model that supports this endpoint.
     /// </summary>
     function Model(const Value: string): TImageVariationParams; overload;
     /// <summary>
@@ -227,11 +243,46 @@ type
     property RevisedPrompt: string read FRevised_prompt write FRevised_prompt;
   end;
 
+  TImageUsageDetails = class
+  private
+    FImage_tokens: Int64;
+    FText_tokens: Int64;
+  public
+    property ImageTokens: Int64 read FImage_tokens write FImage_tokens;
+    property TextTokens: Int64 read FText_tokens write FText_tokens;
+  end;
+
+  TImageUsage = class
+  private
+    FInput_tokens: Int64;
+    FOutput_tokens: Int64;
+    FTotal_tokens: Int64;
+    FInput_tokens_details: TImageUsageDetails;
+    FOutput_tokens_details: TImageUsageDetails;
+  public
+    property InputTokens: Int64 read FInput_tokens write FInput_tokens;
+    property OutputTokens: Int64 read FOutput_tokens write FOutput_tokens;
+    property TotalTokens: Int64 read FTotal_tokens write FTotal_tokens;
+    property InputTokensDetails: TImageUsageDetails read FInput_tokens_details write FInput_tokens_details;
+    property OutputTokensDetails: TImageUsageDetails read FOutput_tokens_details write FOutput_tokens_details;
+    destructor Destroy; override;
+  end;
+
   TImageGenerations = class
   private
     FData: TArray<TImageData>;
     FCreated: Int64;
+    FUsage: TImageUsage;
+    FSize: string;
+    FQuality: string;
+    FBackground: string;
+    FOutput_format: string;
   public
+    property Usage: TImageUsage read FUsage write FUsage;
+    property Size: string read FSize write FSize;
+    property Quality: string read FQuality write FQuality;
+    property Background: string read FBackground write FBackground;
+    property OutputFormat: string read FOutput_format write FOutput_format;
     property Data: TArray<TImageData> read FData write FData;
     property Created: Int64 read FCreated write FCreated;
     destructor Destroy; override;
@@ -279,6 +330,8 @@ type
     /// Creates an image given a prompt.
     /// </summary>
     function Create(ParamProc: TProc<TImageCreateParams>): TImageGenerations;
+    function CreateStream(ParamProc: TProc<TImageCreateParams>; Event: TSSEEvent): Boolean;
+    function EditStream(ParamProc: TProc<TImageEditParams>; Event: TSSEEvent): Boolean;
     /// <summary>
     /// Creates an edited or extended image given an original image and a prompt.
     /// </summary>
@@ -286,7 +339,7 @@ type
     /// <summary>
     /// Creates a variation of a given image.
     /// </summary>
-    function Variation(ParamProc: TProc<TImageVariationParams>): TImageGenerations;
+    function Variation(ParamProc: TProc<TImageVariationParams>): TImageGenerations; deprecated 'OpenAI DALL-E variations are retired';
   end;
 
   TCancelCallback = reference to procedure(var Cancel: Boolean);
@@ -304,6 +357,45 @@ const
   AzureSuccessed = 'Succeeded';
 
 implementation
+
+destructor TImageUsage.Destroy;
+begin
+  FInput_tokens_details.Free;
+  FOutput_tokens_details.Free;
+  inherited;
+end;
+
+function TImagesRoute.CreateStream(ParamProc: TProc<TImageCreateParams>; Event: TSSEEvent): Boolean;
+begin
+  Result := API.RequestStream<TImageCreateParams>('POST', 'images/generations',
+    procedure(Params: TImageCreateParams)
+    begin
+      if Assigned(ParamProc) then
+        ParamProc(Params);
+      Params.Stream(True);
+    end, Event);
+end;
+
+function TImagesRoute.EditStream(ParamProc: TProc<TImageEditParams>; Event: TSSEEvent): Boolean;
+begin
+  Result := API.PostFormStream<TImageEditParams>('images/edits',
+    procedure(Params: TImageEditParams)
+    begin
+      if Assigned(ParamProc) then
+        ParamProc(Params);
+      Params.Streaming(True);
+    end, Event);
+end;
+
+function TImageEditParams.Images(const FileNames: TArray<string>): TImageEditParams;
+var
+  Name: string;
+begin
+  for Name in FileNames do
+    AddFile('image[]', Name);
+  Result := Self;
+end;
+
 
 { TImagesRoute }
 
@@ -328,12 +420,19 @@ destructor TImageGenerations.Destroy;
 var
   Item: TImageData;
 begin
+  FUsage.Free;
   for Item in FData do
     Item.Free;
   inherited;
 end;
 
 { TImageCreateParams }
+
+constructor TImageCreateParams.Create;
+begin
+  inherited;
+  Model('gpt-image-2.5-flare');
+end;
 
 function TImageCreateParams.Model(const Value: string): TImageCreateParams;
 begin
@@ -396,6 +495,7 @@ end;
 constructor TImageEditParams.Create;
 begin
   inherited Create(True);
+  Model('gpt-image-2.5-flare');
 end;
 
 function TImageEditParams.Image(const Stream: TStream; const FileName: TFileName): TImageEditParams;
@@ -420,7 +520,7 @@ end;
 
 function TImageEditParams.Model(const Value: string): TImageEditParams;
 begin
-  AddFile('model', Value);
+  AddField('model', Value);
   Result := Self;
 end;
 
@@ -665,6 +765,84 @@ end;
 function TImageAzureCreateParams.User(const Value: string): TImageAzureCreateParams;
 begin
   Result := TImageAzureCreateParams(Add('user', Value));
+end;
+
+function TImageCreateParams.Background(const Value: string): TImageCreateParams;
+begin
+  Result := TImageCreateParams(Add('background', Value));
+end;
+
+function TImageCreateParams.OutputFormat(const Value: string): TImageCreateParams;
+begin
+  Result := TImageCreateParams(Add('output_format', Value));
+end;
+
+function TImageCreateParams.OutputCompression(const Value: Integer): TImageCreateParams;
+begin
+  Result := TImageCreateParams(Add('output_compression', Value));
+end;
+
+function TImageCreateParams.Moderation(const Value: string): TImageCreateParams;
+begin
+  Result := TImageCreateParams(Add('moderation', Value));
+end;
+
+function TImageCreateParams.Stream(const Value: Boolean): TImageCreateParams;
+begin
+  Result := TImageCreateParams(Add('stream', Value));
+end;
+
+function TImageCreateParams.PartialImages(const Value: Integer): TImageCreateParams;
+begin
+  Result := TImageCreateParams(Add('partial_images', Value));
+end;
+
+function TImageEditParams.Background(const Value: string): TImageEditParams;
+begin
+  AddField('background', Value);
+  Result := Self;
+end;
+
+function TImageEditParams.OutputFormat(const Value: string): TImageEditParams;
+begin
+  AddField('output_format', Value);
+  Result := Self;
+end;
+
+function TImageEditParams.OutputCompression(const Value: Integer): TImageEditParams;
+begin
+  AddField('output_compression', Value.ToString);
+  Result := Self;
+end;
+
+function TImageEditParams.Moderation(const Value: string): TImageEditParams;
+begin
+  AddField('moderation', Value);
+  Result := Self;
+end;
+
+function TImageEditParams.Streaming(const Value: Boolean): TImageEditParams;
+begin
+  AddField('stream', BoolToStr(Value, True).ToLower);
+  Result := Self;
+end;
+
+function TImageEditParams.PartialImages(const Value: Integer): TImageEditParams;
+begin
+  AddField('partial_images', Value.ToString);
+  Result := Self;
+end;
+
+function TImageEditParams.Quality(const Value: string): TImageEditParams;
+begin
+  AddField('quality', Value);
+  Result := Self;
+end;
+
+function TImageEditParams.InputFidelity(const Value: string): TImageEditParams;
+begin
+  AddField('input_fidelity', Value);
+  Result := Self;
 end;
 
 end.

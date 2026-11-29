@@ -1,15 +1,14 @@
-# Delphi OpenAI API
+﻿# Delphi OpenAI API
 
 ![logo](https://github.com/HemulGM/DelphiOpenAI/blob/main/openai+delphi.png?raw=true)
 
 ___
 ![GitHub](https://img.shields.io/github/license/hemulgm/DelphiOpenAI)
 ![GitHub](https://img.shields.io/github/last-commit/hemulgm/DelphiOpenAI)
-![GitHub](https://img.shields.io/badge/coverage-100%25-green)
 ![GitHub](https://img.shields.io/badge/IDE%20Version-Delphi%2011+-yellow)
 ![GitHub](https://img.shields.io/badge/platform-all%20platforms-green)
 
-This repositorty contains Delphi implementation over [OpenAI](https://beta.openai.com/docs/api-reference/) public API.
+This repository contains a Delphi client for the [OpenAI public API](https://developers.openai.com/api/reference/).
 
 ❗*This is an unofficial library. OpenAI does not provide any official library for Delphi.*
 
@@ -29,6 +28,8 @@ and other compatible with the OpenAI API.
 - [Installation](#installation)
 - [Usage](#usage)
     - [Initialization](#initialization)
+    - [Responses](#responses)
+    - [Streaming and WebSockets](#streaming-and-websockets)
     - [Models](#models)
     - [Completions](#completions)
     - [Chats](#chats)
@@ -46,25 +47,28 @@ and other compatible with the OpenAI API.
 <details>
   <summary> Coverage </summary>
 
-|API|Status|
-|---|---|
-|Models|🟢 Done|
-|Completions (Legacy)|🟢 Done|
-|Chat|🟢 Done|
-|Chat Vision|🟢 Done|
-|Edits|🟢 Done|
-|Images|🟢 Done|
-|Embeddings|🟢 Done|
-|Audio|🟢 Done|
-|Files|🟢 Done|
-|Fine-tunes (Depricated)|🟢 Done|
-|Fine-tuning|🟢 Done|
-|Moderations|🟢 Done|
-|Engines (Depricated)|🟢 Done|
-|Assistants|🟠 In progress|
-|Threads|🟠 In progress|
-|Messages|🟠 In progress|
-|Runs|🟠 In progress|
+| API | Support |
+| --- | --- |
+| Responses | Create, retrieve, cancel, delete, input items, token count, compaction, polling, typed SSE events, tool runner, WebSocket |
+| Conversations | Conversation and item lifecycle |
+| Chat Completions | Generation, SSE, stored completions and messages, reasoning, structured output |
+| Images | GPT Image generation/editing and SSE; multipart image uploads |
+| Audio | Speech, transcription, translation, diarization, SSE, voice creation and consent lifecycle |
+| Embeddings | Float and base64 float32 vectors |
+| Moderation | Omni moderation, multimodal input, category input types |
+| Files / Uploads | Pagination, expiry, purposes, staged multipart uploads |
+| Batch / Vector Stores | Batch lifecycle; stores, files, batches, search |
+| Containers / Skills | Containers, files, skills and versions |
+| Realtime / Live | Session/call REST controls, Realtime SDP calls and translation, synchronous WebSocket events |
+| Agents (beta) | Agents, sessions, environments/templates, artifacts, subagents, turns, traces, vaults/credentials, SSE; scoped beta headers |
+| Webhooks | Endpoint management and HMAC signature verification |
+| Administration | Projects, users, groups, roles, certificates, admin keys, service accounts, rate limits, invites, audit logs, usage/costs |
+| Fine-tuning | Method configuration, integrations, jobs, events, checkpoints, pause/resume |
+| Legacy APIs | Retained for compatible providers; availability depends on the server |
+
+Coverage is deliberately explicit: advanced resources can also be accessed through
+`API.Request<TResult, TParams>` and configured through inherited `TJSONParam.Add`.
+There is no claim of complete coverage of every beta API or a bundled audio/WebRTC media stack.
 
 </details>
 
@@ -81,6 +85,136 @@ This library provides access to the API of the [OpenAI service](https://openai.c
 You can install the package from `GetIt` [directly](https://getitnow.embarcadero.com/openai-for-delphi) in the IDE. Or, to use the library, just add the `root` folder to the IDE library path, or your project source path.
 
 ## Usage
+
+### Responses
+
+New applications should use [Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses/).
+The library keeps the existing route classes and anonymous parameter callbacks.
+
+```pascal
+uses OpenAI, OpenAI.Responses;
+
+var Client: IOpenAI := TOpenAI.Create(GetEnvironmentVariable('OPENAI_API_KEY'));
+var Response := Client.Responses.Create(
+  procedure(Params: TResponseParams)
+  begin
+    Params.Model('gpt-6-luna').Input('Explain Delphi interfaces.');
+  end);
+try
+  Writeln(Response.OutputText);
+finally
+  Response.Free;
+end;
+```
+
+Use `PreviousResponseId` or `Conversation` to continue a conversation. `Output`
+retains tool calls, reasoning items and other output types. `JSON`, `Value`,
+`StringValue` and `ToJSON` expose server fields without removing unknown types.
+Resources and their child items are owned by the returned result; free the result once.
+Treat `TJSONResource.JSON`, `Value`, `Data` and `TResponse.Output` as read-only borrowed
+views. To replace data, use `LoadJSON`; it invalidates all previously borrowed child
+items. Unknown response fields and event types remain available through raw JSON.
+
+Every JSON request builder derives from `TJSONParam`. `Add('key', NestedBuilder)`
+clones the nested builder: the caller must free it. `AddOwned` consumes a temporary
+builder. Arrays of builders are consumed on successful insertion. Raw `TJSONValue`
+arguments transfer ownership. Binary uploads use multipart forms; JSON configuration
+inside those forms is serialized through `TJSONParam`. `TChatParams.ResponseFormat`
+also clones its schema argument: callers now retain ownership and must free the
+`TJSONSchemaFormat`, including when migrating from code that relied on its disposal.
+
+### Streaming and WebSockets
+
+```pascal
+uses OpenAI.Streams, OpenAI.Responses;
+
+Client.Responses.CreateStream(
+  procedure(Params: TResponseParams)
+  begin
+    Params.Model('gpt-6-luna').Input('Hello');
+  end,
+  procedure(const Message: TSSEMessage; var Cancel: Boolean)
+  begin
+    Writeln(Message.Event, ': ', Message.Data);
+    // Set Cancel := True to stop receiving. The call then returns False.
+  end);
+```
+
+SSE handles fragmented UTF-8, multiline data, comments, LF/CRLF/CR line endings and
+error events. Callbacks run on the calling thread. The HTTP sink discards processed
+bytes and retains at most 64 KiB for error diagnostics; one SSE event is limited to
+16 MiB. Finite streams require a terminal event. An interrupted response cannot be
+mistaken for a successful completion; unterminated events are discarded at EOF.
+Long-lived Agents event subscriptions do not require a completion marker.
+
+`Responses.CreateStreamTyped` provides `TResponseStreamEvent.Kind`, `Delta` and raw
+JSON. `TResponseAccumulator` collects text and function/custom-tool arguments;
+`ToolCalls` returns caller-owned copies. `CreateStreamResult` returns the final
+`TResponse`. Transport error events raise `OpenAIException` with server error fields.
+`Responses.RunTools` executes a supplied function/custom-tool handler and continues
+until the model produces an answer, with a configurable round limit. It uses
+`previous_response_id` for stored responses and carries the full item history,
+including encrypted reasoning, when `Store(False)` is selected.
+
+`API.EachPage` invokes a callback with a borrowed page, while `API.ListAll` returns
+a caller-owned resource containing all data items. Cursor and page-token pagination
+are supported; missing, repeated or cyclic cursors raise an error. `API.WaitFor<T>`
+polls a resource until a supplied terminal status; `Responses.WaitFor` supplies its
+terminal statuses. The polling deadline is checked between requests; each HTTP
+request also uses the configured connection/response timeouts.
+
+`Responses.Connect`, `Realtime.Connect` and `Live.Connect` return a synchronous
+`TOpenAIWebSocket`. Use `Send(EventType, ParamProc)`, `Receive` and `Close`, and free
+each received `TJSONResource`. `Receive` returns server error events as JSON so the
+application can handle their event types. Windows uses WinHTTP (Windows 8+); on other
+platforms supply `IWebSocketTransport`. The caller manages the receive loop, audio
+capture/playback and WebRTC negotiation. Realtime client secrets and Live SDP session
+creation are available through their REST routes. WebSocket connections inherit
+API proxy settings and timeouts. Custom transports can implement `IWebSocketSettings`
+to receive these settings. Realtime `CreateCall` posts SDP plus JSON session options
+as multipart data and returns the answer SDP, Location and call ID. Translation calls
+and translation client secrets have separate helpers.
+
+`Client.Project` sends `OpenAI-Project`. API errors expose `HTTPStatus`, `ErrorCode`
+and `RequestId`, preserving the legacy numeric `Code`. Retries are opt-in through
+`API.MaxRetries` (default zero) and apply only to non-streaming GET, HEAD, OPTIONS,
+PUT and DELETE requests with transient HTTP statuses. POST requests are never
+automatically replayed. List query arrays use repeated `key[]=value` parameters.
+
+The shared client supports simultaneous HTTP requests when its configuration is
+fixed before work starts. Keep the `IOpenAI` owner alive until all requests finish.
+Response headers and `LastHTTPStatus` are scoped to the calling thread: read them
+on the thread that made the request. `API.Cancellation` is also scoped to that thread.
+Assign a `TRequestCancellation` token in the worker and clear it in a `finally` block;
+call the same token's `Cancel` from any thread to interrupt native HTTP I/O.
+Cancelled SSE calls return `False`; cancelled ordinary requests raise `EAbort`.
+
+The chat component must be created, configured, sent and destroyed on the main
+thread. It keeps its client alive during background work, handles removed component
+dependencies, and `StopStream` cancels streaming and non-streaming HTTP requests.
+Tool results retain their `tool_call_id` and the complete conversation; function
+and custom-tool chains use `MaxToolRounds` (default 16). `OnEndWork` runs once per
+chain. Completion, error and tool events run on the main thread. `Synchronize=False`
+allows only `OnChatDelta` to run on the worker; that handler must not destroy the
+component. History `AutoTrim` removes whole old user turns and preserves leading
+system/developer messages. The latest turn is retained whole even if it exceeds
+the approximate token budget, so the caller can shorten an oversized input.
+
+Skill directory uploads preserve paths relative to the bundle root. Use
+`TSkillUploadParams.Directory`, or `Files(Root, Paths)`; `Files(Paths)` infers the root
+from the single `SKILL.md`. Files outside that root are rejected.
+`TWebhookVerifier.Verify` verifies the **unchanged raw request body** against the
+`webhook-id`, `webhook-timestamp` and `webhook-signature` headers.
+
+The default chat model is `gpt-6-luna`, image generation/editing uses
+`gpt-image-2.5-flare`, and moderation uses `omni-moderation-latest`. Model access and
+supported parameters depend on the account and model. Select reasoning explicitly
+when needed; temperature/top_p are omitted by the chat component for active reasoning.
+Legacy Completion has no default model. Explicit model names in older examples below
+are historical/provider compatibility examples: consult the
+[deprecation schedule](https://developers.openai.com/api/docs/deprecations/).
+Assistants, Edits, Engines and legacy Fine-tunes remain available as compatibility
+routes; use Responses/Conversations and FineTuning for supported OpenAI workflows.
 
 ### Initialization
 
@@ -339,7 +473,12 @@ var response := client.Chat.Create(...);
 [ChatGPT (FMX)](https://github.com/HemulGM/ChatGPT)
 
 ## Requirements
-This library does not require any 3rd party library. It works on recent Delphi versions (10.3+). Althought not fully tested, it should also work on all supported platforms (Windows, Linux, macOS, Android, iOS).
+This library does not require a third-party library. It targets Delphi 11+; the
+current test suite and package builds are verified with RAD Studio 13.1 on Win32
+and Win64. Other compiler versions and non-Windows targets require separate
+validation. Native WebSocket transport is available on Windows; other platforms
+must supply an adapter. Rebuild dependent packages and applications after updating
+the units and extended `IOpenAI` interface (its GUID has changed).
 
 Since the library requires your secret API key, it's not recommended you use it on client applications, as your secret key will be exposed, unless you are sure about the security risks.
 

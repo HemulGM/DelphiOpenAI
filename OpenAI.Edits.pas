@@ -115,7 +115,7 @@ type
     /// <summary>
     /// Creates a new edit for the provided input, instruction, and parameters
     /// </summary>
-    function Create(ParamProc: TProc<TEditParams>): TEdits; deprecated;
+    function Create(ParamProc: TProc<TEditParams>): TEdits; deprecated 'Use Responses';
   end;
 
 implementation

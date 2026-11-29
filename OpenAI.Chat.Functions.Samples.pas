@@ -19,7 +19,7 @@ type
 implementation
 
 uses
-  System.JSON;
+  System.JSON, OpenAI.API.Params;
 
 { TChatFunctionWeather }
 
@@ -54,19 +54,9 @@ begin
   if Location.IsEmpty then
     Exit;
 
-  // Generate response
-  JSON := TJSONObject.Create;
-  try
-    JSON.AddPair('location', Location);
-    JSON.AddPair('unit', UnitKind);
-
-    JSON.AddPair('temperature', TJSONNumber.Create(72));
-    JSON.AddPair('forecast', TJSONArray.Create('sunny', 'windy'));
-
-    Result := JSON.ToJSON;
-  finally
-    JSON.Free;
-  end;
+  // Generate the function result with the same builder used for requests.
+  Result := TJSONParam.Create.Add('location', Location).Add('unit', UnitKind)
+    .Add('temperature', 72).Add('forecast', TArray<string>.Create('sunny', 'windy')).ToJsonString(True);
 end;
 
 function TChatFunctionWeather.GetDescription: string;
@@ -81,15 +71,13 @@ end;
 
 function TChatFunctionWeather.GetParameters: string;
 begin
-  Result := // json scheme
-    '{' +
-    '  "type": "object",' +
-    '  "properties": {' +
-    '    "location": {"type": "string", "description": "The city and state, e.g. San Francisco, CA"},' +
-    '    "unit": {"type": "string", "enum": ["celsius", "fahrenheit"]}' +
-    '  },' +
-    '  "required": ["location"]' +
-    '}';
+  Result := TJSONParam.Create.Add('type', 'object')
+    .AddOwned('properties', TJSONParam.Create
+      .AddOwned('location', TJSONParam.Create.Add('type', 'string')
+      .Add('description', 'The city and state, e.g. San Francisco, CA'))
+      .AddOwned('unit', TJSONParam.Create.Add('type', 'string')
+        .Add('enum', TArray<string>.Create('celsius', 'fahrenheit'))))
+    .Add('required', TArray<string>.Create('location')).ToJsonString(True);
 end;
 
 end.
