@@ -2044,6 +2044,8 @@ begin
       Exit('text');
     TChatResponseFormat.JSONObject:
       Exit('json_object');
+    TChatResponseFormat.JSONSchema:
+      Exit('json_schema');
   end;
 end;
 
